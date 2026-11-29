@@ -1,7 +1,7 @@
 /**
- * Populates the database with demonstration data: staff accounts, two hostels, students
- * with varied preferences, a completed matching run, complaints (some old enough to be
- * escalated on the next check) and payment records.
+ * Populates the database with demonstration data: one account for each admin role, two
+ * hostels with rooms for each level, students who have applied (most already allocated),
+ * Paystack payment records and complaints at every stage of the escalation timeline.
  *
  *   npm run seed             # refuses to touch a database that already has users
  *   npm run seed -- --reset  # deletes the database file first
@@ -10,7 +10,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { config } from '../config.js';
 import { PREFERENCE_QUESTIONS, ROLES } from '../lib/constants.js';
 import { hashPassword } from '../lib/password.js';
-import { DAY_MS } from '../lib/time.js';
+import { HOUR_MS } from '../lib/time.js';
 import * as allocations from '../repositories/allocations.js';
 import * as complaints from '../repositories/complaints.js';
 import * as payments from '../repositories/payments.js';
@@ -36,6 +36,10 @@ const FEMALE_NAMES = [
   'Halima Shehu', 'Blessing Udo',
 ];
 const COURSES = ['Computer Science', 'Information Technology', 'Software Engineering', 'Accounting', 'Economics', 'Mass Communication'];
+const LEVEL_PLAN = [100, 100, 100, 100, 100, 200, 200, 200, 200, 300, 300, 300, 400, 400];
+
+/** Rooms per level in each hostel: [level, capacity]. */
+const ROOM_PLAN = [[100, 2], [100, 2], [100, 4], [200, 2], [200, 2], [200, 4], [300, 2], [300, 4], [400, 2], [400, 2]];
 
 function seededRandom(seed) {
   let state = seed;
@@ -57,7 +61,7 @@ function emailFor(name) {
   return `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@student.local`;
 }
 
-/** Preferences drawn from a few lifestyle "profiles" so some students are clearly compatible. */
+/** Preferences drawn from two lifestyle "profiles" half the time, so some students are clearly compatible. */
 function randomPreferences(random) {
   const pick = (options) => options[Math.floor(random() * options.length)].value;
   const answers = {};
@@ -66,7 +70,7 @@ function randomPreferences(random) {
     const quiet = random() < 0.5;
     answers.sleepSchedule = quiet ? 'early' : 'late';
     answers.noiseTolerance = quiet ? 'quiet' : 'lively';
-    answers.socialStyle = quiet ? 'reserved' : 'outgoing';
+    answers.socialHabits = quiet ? 'privacy' : 'company';
   }
   return answers;
 }
@@ -84,102 +88,105 @@ async function seed() {
   const studentHash = await hashPassword(STUDENT_PASSWORD);
   const random = seededRandom(2026);
   const now = Date.now();
+  const hoursAgo = (hours) => new Date(now - hours * HOUR_MS).toISOString();
 
-  settings.update({ escalationDays: 3, hostelFee: 45000, allocationMode: 'batch' });
+  settings.update({ escalationHours: 48, allocationDelayHours: 6, hostelFee: 45000 });
 
-  const studentIds = transaction(() => {
+  const { deanId, roster } = transaction(() => {
     users.create({ name: 'System Administrator', email: 'admin@hostel.local', passwordHash: staffHash, role: ROLES.SYSTEM_ADMIN });
     users.create({ name: 'Hostel Administrator', email: 'hostel.admin@hostel.local', passwordHash: staffHash, role: ROLES.HOSTEL_ADMIN });
+    const dean = users.create({ name: 'Dean of Student Affairs', email: 'dean@hostel.local', passwordHash: staffHash, role: ROLES.DEAN });
 
-    const hostels = [
-      { name: 'Unity Hall', gender: 'male', prefix: 'U' },
-      { name: 'Excellence Hall', gender: 'female', prefix: 'E' },
-    ];
-    for (const hostel of hostels) {
-      for (let i = 1; i <= 10; i += 1) {
-        rooms.create({
-          hostelName: hostel.name,
-          roomNumber: `${hostel.prefix}${100 + i}`,
-          gender: hostel.gender,
-          capacity: i <= 6 ? 2 : 4,
-        });
-      }
+    for (const hostel of [{ name: 'Unity Hall', gender: 'male', prefix: 'U' }, { name: 'Excellence Hall', gender: 'female', prefix: 'E' }]) {
+      ROOM_PLAN.forEach(([level, capacity], index) => {
+        rooms.create({ hostelName: hostel.name, roomNumber: `${hostel.prefix}${level / 100}${String(index + 1).padStart(2, '0')}`, gender: hostel.gender, level, capacity });
+      });
     }
 
-    const roster = [
-      ...MALE_NAMES.map((name) => ({ name, gender: 'male' })),
-      ...FEMALE_NAMES.map((name) => ({ name, gender: 'female' })),
+    const people = [
+      ...MALE_NAMES.map((name, i) => ({ name, gender: 'male', level: LEVEL_PLAN[i % LEVEL_PLAN.length] })),
+      ...FEMALE_NAMES.map((name, i) => ({ name, gender: 'female', level: LEVEL_PLAN[i % LEVEL_PLAN.length] })),
     ];
-    return roster.map(({ name, gender }, index) => {
+    const created = people.map(({ name, gender, level }, index) => {
       const userId = users.create({ name, email: emailFor(name), passwordHash: studentHash, role: ROLES.STUDENT });
       const studentId = students.create({
         userId,
-        matricNumber: `UG/2026/${String(index + 1).padStart(3, '0')}`,
+        matricNumber: `UG/${2026 - level / 100 + 1}/${String(index + 1).padStart(3, '0')}`,
         gender,
         course: COURSES[Math.floor(random() * COURSES.length)],
-        level: [100, 200, 300, 400][Math.floor(random() * 4)],
+        level,
         phone: `080${String(30000000 + index * 7919).slice(0, 8)}`,
       });
-      payments.createForStudent(studentId, 45000);
-      return { studentId, gender, index };
+      return { studentId, index };
     });
+    return { deanId: dean, roster: created };
   });
 
-  // Most students submit preferences before the first matching run.
-  const late = new Set([16, 17, 30, 31]);
-  const noPreferences = new Set([15, 29]);
-  for (const s of studentIds) {
-    if (!late.has(s.index) && !noPreferences.has(s.index)) preferences.upsert(s.studentId, randomPreferences(random));
+  // Most students applied two days ago and were allocated; a few applied an hour ago and are
+  // still inside the allocation delay; two have not applied.
+  const recent = new Set([16, 17, 30]);
+  const notApplied = new Set([15, 31]);
+  for (const s of roster) {
+    if (recent.has(s.index) || notApplied.has(s.index)) continue;
+    preferences.upsert(s.studentId, randomPreferences(random), hoursAgo(48 + s.index / 10));
   }
   const run = runAllocation();
-
-  // A few students submit after the run and are left waiting for the next one.
-  for (const s of studentIds) if (late.has(s.index)) preferences.upsert(s.studentId, randomPreferences(random));
+  for (const s of roster) if (recent.has(s.index)) preferences.upsert(s.studentId, randomPreferences(random), hoursAgo(1));
 
   transaction(() => {
-    const statuses = ['paid', 'paid', 'paid', 'pending', 'unpaid'];
-    for (const s of studentIds) {
-      const status = statuses[s.index % statuses.length];
-      payments.update(s.studentId, {
-        amount: 45000,
-        status,
-        reference: status === 'paid' ? `RCPT-${10450 + s.index}` : null,
-        note: status === 'pending' ? 'Bank transfer awaiting confirmation.' : null,
-        updatedBy: null,
+    // Paystack payment records (demo references). Paid students have one successful attempt;
+    // some show a failed or pending attempt; the rest have not paid yet.
+    roster.forEach((s) => {
+      if (!allocations.findActiveByStudent(s.studentId)) return;
+      const kind = ['successful', 'successful', 'failed', 'pending', 'none'][s.index % 5];
+      if (kind === 'none') return;
+      const reference = `DEMO-${s.studentId}-${1000 + s.index}`;
+      payments.createAttempt({ studentId: s.studentId, amount: 45000, reference });
+      payments.recordResult(reference, {
+        status: kind,
+        gatewayResponse: { successful: 'Approved', failed: 'Declined', pending: null }[kind],
       });
-    }
+    });
 
-    const at = (daysAgo) => new Date(now - daysAgo * DAY_MS).toISOString();
-    const sample = [
-      { index: 0, category: 'plumbing', title: 'Bathroom tap is leaking', description: 'The tap in our bathroom has been dripping constantly since last week and the floor stays wet.', daysAgo: 5 },
-      { index: 2, category: 'electrical', title: 'Ceiling fan not working', description: 'The ceiling fan stopped working completely. The switch works but the fan does not turn.', daysAgo: 4, status: 'in_progress', response: 'Electrician has been informed.' },
-      { index: 4, category: 'furniture', title: 'Broken wardrobe door', description: 'One wardrobe door came off its hinges and cannot be closed.', daysAgo: 1 },
-      { index: 18, category: 'electrical', title: 'Faulty socket near the window', description: 'The wall socket near the window sparks when anything is plugged in. It is unsafe.', daysAgo: 6, status: 'resolved', response: 'The socket was replaced by the maintenance team.' },
-      { index: 20, category: 'cleaning', title: 'Corridor bins not emptied', description: 'The waste bins on our corridor have not been emptied for several days and smell badly.', daysAgo: 0.5 },
-    ];
-    for (const item of sample) {
-      const student = studentIds[item.index];
-      const allocation = allocations.findActiveByStudent(student.studentId);
-      if (!allocation) continue;
-      const id = complaints.create({
+    const allocated = roster.filter((s) => allocations.findActiveByStudent(s.studentId));
+    const file = (student, hours, category, title, description) =>
+      complaints.create({
         studentId: student.studentId,
-        roomId: allocation.room_id,
-        category: item.category,
-        title: item.title,
-        description: item.description,
-        submittedAt: at(item.daysAgo),
+        roomId: allocations.findActiveByStudent(student.studentId).room_id,
+        category,
+        title,
+        description,
+        submittedAt: hoursAgo(hours),
       });
-      if (item.status) complaints.updateByAdmin(id, { status: item.status, adminResponse: item.response });
-    }
+
+    // 50 hours old, never attended to: escalated to the Dean on the first background check.
+    file(allocated[0], 50, 'plumbing', 'Bathroom tap is leaking', 'The tap in our bathroom has been dripping constantly for two days and the floor stays wet.');
+    // 30 hours old, opened but no feedback: triggers the 24-hour reminder.
+    const seen = file(allocated[1], 30, 'electrical', 'Ceiling fan not working', 'The ceiling fan stopped working completely. The switch works but the fan does not turn.');
+    complaints.markSeen(seen, hoursAgo(26));
+    // New, still pending.
+    file(allocated[2], 3, 'furniture', 'Broken wardrobe door', 'One wardrobe door came off its hinges and cannot be closed.');
+    // Answered by the Hostel Administrator, so it will not escalate.
+    const answered = file(allocated[3], 20, 'cleaning', 'Corridor bins not emptied', 'The waste bins on our corridor have not been emptied for several days and smell badly.');
+    complaints.sendFeedback(answered, { feedback: 'The cleaning team has been told and will empty the bins today.', resolve: false }, hoursAgo(18));
+    // Resolved.
+    const resolved = file(allocated[4], 72, 'electrical', 'Faulty socket near the window', 'The wall socket near the window sparks when anything is plugged in. It is unsafe.');
+    complaints.sendFeedback(resolved, { feedback: 'The socket was replaced by the maintenance team.', resolve: true }, hoursAgo(60));
+    // Escalated earlier and already confirmed by the Dean.
+    const confirmed = file(allocated[5], 100, 'security', 'Hostel gate lock is broken', 'The lock on the side gate has been broken for days, so anyone can walk in at night.');
+    complaints.markSeen(confirmed, hoursAgo(90));
+    complaints.markEscalated(confirmed, hoursAgo(52));
+    complaints.confirmByDean(confirmed, { deanId, confirmation: 'Confirmed. Works has been instructed to replace the lock this week, and security will patrol the gate until then.', status: 'escalated' }, hoursAgo(40));
   });
 
   console.log('Demo data created.\n');
-  console.log(`  System Administrator   admin@hostel.local          ${STAFF_PASSWORD}`);
-  console.log(`  Hostel Administrator   hostel.admin@hostel.local   ${STAFF_PASSWORD}`);
-  console.log(`  Student (example)      ${emailFor(MALE_NAMES[0]).padEnd(27)} ${STUDENT_PASSWORD}`);
-  console.log(`  All ${studentIds.length} students use the password ${STUDENT_PASSWORD}.\n`);
-  console.log(`  Matching run placed ${run.placedCount} students; ${late.size} more are waiting for the next run.`);
-  console.log('  Two complaints are past the 3-day limit and will be escalated when the server starts.');
+  console.log(`  System Administrator     admin@hostel.local            ${STAFF_PASSWORD}`);
+  console.log(`  Hostel Administrator     hostel.admin@hostel.local     ${STAFF_PASSWORD}`);
+  console.log(`  Dean of Student Affairs  dean@hostel.local             ${STAFF_PASSWORD}`);
+  console.log(`  Student (example)        ${emailFor(MALE_NAMES[0]).padEnd(29)} ${STUDENT_PASSWORD}`);
+  console.log(`  All ${roster.length} students use the password ${STUDENT_PASSWORD}.\n`);
+  console.log(`  ${run.placedCount} students were allocated; ${recent.size} applied an hour ago and are waiting.`);
+  console.log('  On the first background check, one complaint escalates to the Dean and one triggers a reminder.');
 }
 
 await seed();

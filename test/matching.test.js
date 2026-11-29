@@ -5,27 +5,21 @@ import { CRITERIA, compareProfiles, personalScore } from '../src/services/matchi
 import { arrangementTotal, optimizeAssignment } from '../src/services/matching/optimizer.js';
 
 describe('compatibility score', () => {
-  test('reproduces the worked example in Table 3.2 (3 of 5 criteria = 60%)', () => {
-    const criteria = [
-      { key: 'sleepSchedule', label: 'Sleep schedule' },
-      { key: 'cleanliness', label: 'Cleanliness level' },
-      { key: 'noiseTolerance', label: 'Noise tolerance' },
-      { key: 'studyHabits', label: 'Study habits' },
-      { key: 'course', label: 'Course of study' },
-    ];
-    const studentA = { sleepSchedule: 'early', cleanliness: 'very_tidy', noiseTolerance: 'quiet', studyHabits: 'in_room', course: 'Information Technology' };
-    const studentB = { sleepSchedule: 'early', cleanliness: 'moderately_tidy', noiseTolerance: 'quiet', studyHabits: 'in_room', course: 'Computer Science' };
+  test('reproduces the worked example in Table 3.3 (3 of 5 criteria = 60%)', () => {
+    const studentA = { sleepSchedule: 'early', socialHabits: 'privacy', noiseTolerance: 'quiet', studyHabits: 'in_room', course: 'Information Technology' };
+    const studentB = { sleepSchedule: 'early', socialHabits: 'company', noiseTolerance: 'quiet', studyHabits: 'in_room', course: 'Computer Science' };
 
-    const result = compareProfiles(studentA, studentB, criteria);
+    const result = compareProfiles(studentA, studentB);
 
     assert.equal(result.matched, 3);
     assert.equal(result.total, 5);
     assert.equal(result.score, 60);
-    assert.deepEqual(result.breakdown.map((item) => item.match), [true, false, true, true, false]);
+    // CRITERIA order: course, sleep schedule, social habits, noise tolerance, study habits.
+    assert.deepEqual(result.breakdown.map((item) => item.match), [false, true, false, true, true]);
   });
 
-  test('uses course of study plus every preference question', () => {
-    assert.deepEqual(CRITERIA.map((c) => c.key), ['course', 'sleepSchedule', 'cleanliness', 'noiseTolerance', 'studyHabits', 'socialStyle']);
+  test('uses the five criteria of section 3.5.1', () => {
+    assert.deepEqual(CRITERIA.map((c) => c.key), ['course', 'sleepSchedule', 'socialHabits', 'noiseTolerance', 'studyHabits']);
   });
 
   test('ignores case and surrounding spaces, and never matches missing answers', () => {
@@ -42,9 +36,9 @@ describe('compatibility score', () => {
   });
 });
 
-/** Table 3.3 — compatibility scores for four students A, B, C, D (indices 0..3). */
-const TABLE_3_3 = { '0-1': 80, '0-2': 60, '0-3': 20, '1-2': 40, '1-3': 30, '2-3': 30 };
-const tableScore = (i, j) => TABLE_3_3[`${Math.min(i, j)}-${Math.max(i, j)}`];
+/** Table 3.4 — compatibility scores for four students A, B, C, D (indices 0..3). */
+const TABLE_3_4 = { '0-1': 80, '0-2': 60, '0-3': 20, '1-2': 40, '1-3': 30, '2-3': 30 };
+const tableScore = (i, j) => TABLE_3_4[`${Math.min(i, j)}-${Math.max(i, j)}`];
 const twoDoubleRooms = () => [{ freeSlots: 2, occupants: [] }, { freeSlots: 2, occupants: [] }];
 
 function roommatesOf(assignment) {
@@ -54,7 +48,7 @@ function roommatesOf(assignment) {
 }
 
 describe('room arrangement optimiser', () => {
-  test('selects arrangement 1 from Table 3.4 (A+B, C+D, total 110)', () => {
+  test('selects arrangement 1 from Table 3.5 (A+B, C+D, total 110)', () => {
     for (const strategy of ['exhaustive', 'local_search']) {
       const result = optimizeAssignment({ studentCount: 4, rooms: twoDoubleRooms(), score: tableScore, strategy });
       assert.equal(result.total, 110, strategy);

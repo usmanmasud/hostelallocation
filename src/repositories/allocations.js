@@ -8,14 +8,10 @@ export function create({ studentId, roomId, batchId, allocatedAt = nowIso() }) {
   return Number(result.lastInsertRowid);
 }
 
-export function findById(id) {
-  return statement('SELECT * FROM allocations WHERE id = ?').get(id);
-}
-
 /** The student's current allocation joined with its room, or undefined. */
 export function findActiveByStudent(studentId) {
   return statement(
-    `SELECT a.*, r.hostel_name, r.room_number, r.capacity, r.current_occupancy
+    `SELECT a.*, r.hostel_name, r.room_number, r.level, r.capacity, r.current_occupancy
        FROM allocations a
        JOIN rooms r ON r.id = a.room_id
       WHERE a.student_id = ? AND a.vacated_at IS NULL`,
@@ -27,7 +23,7 @@ export function listOccupants(roomId) {
   return statement(
     `SELECT a.id AS allocation_id, a.compatibility_score, a.allocated_at,
             s.id, s.matric_number, s.gender, s.course, s.level, u.name,
-            p.sleep_schedule, p.cleanliness, p.noise_tolerance, p.study_habits, p.social_style
+            p.sleep_schedule, p.social_habits, p.noise_tolerance, p.study_habits
        FROM allocations a
        JOIN student_profiles s ON s.id = a.student_id
        JOIN users u ON u.id = s.user_id
@@ -42,7 +38,7 @@ export function listActive({ hostel, search } = {}) {
   return statement(
     `SELECT a.id, a.compatibility_score, a.allocated_at, a.batch_id,
             s.id AS student_id, s.matric_number, s.course, s.level, s.gender, u.name,
-            r.id AS room_id, r.hostel_name, r.room_number, r.capacity, r.current_occupancy
+            r.id AS room_id, r.hostel_name, r.room_number, r.level AS room_level, r.capacity, r.current_occupancy
        FROM allocations a
        JOIN student_profiles s ON s.id = a.student_id
        JOIN users u ON u.id = s.user_id

@@ -1,0 +1,44 @@
+<%- include('../partials/head') %>
+<div class="page-header">
+  <div>
+    <h1>Escalated complaints</h1>
+    <p>Complaints the Hostel Administrator did not attend to within <%= escalationHours %> hours. Confirm each one and update its status; the student sees your confirmation through their Feedback button.</p>
+  </div>
+  <% if (awaiting > 0) { %><span class="badge danger" style="font-size:.9rem"><%= awaiting %> awaiting confirmation</span><% } %>
+</div>
+<section class="card flush">
+  <div class="card-header">
+    <form method="get" action="/dean" class="filters" style="margin:0">
+      <div class="field">
+        <label for="state">Show</label>
+        <select id="state" name="state">
+          <option value="">All escalated complaints</option>
+          <% for (const s of states) { %><option value="<%= s.value %>" <%= state === s.value ? 'selected' : '' %>><%= s.label %></option><% } %>
+        </select>
+      </div>
+      <button type="submit" class="btn secondary">Filter</button>
+    </form>
+  </div>
+  <% if (complaints.length === 0) { %>
+    <div class="empty"><h3>No escalated complaints</h3><p>Complaints appear here when they are not attended to within the time limit.</p></div>
+  <% } else { %>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>Complaint</th><th>Student</th><th>Escalated</th><th>Confirmation</th><th>Status</th></tr></thead>
+        <tbody>
+          <% for (const c of complaints) { %>
+            <tr>
+              <td class="muted"><%= c.id %></td>
+              <td><a href="/dean/complaints/<%= c.id %>"><%= c.title %></a><span class="sub"><%= labelFor(COMPLAINT_CATEGORIES, c.category) %> · <%= c.hostel_name ? `${c.hostel_name} ${c.room_number}` : 'no room' %></span></td>
+              <td><%= c.student_name %><span class="sub"><%= c.matric_number %></span></td>
+              <td class="nowrap"><%= formatDateTime(c.escalated_at) %><span class="sub">submitted <%= formatDate(c.submitted_at) %></span></td>
+              <td><%= c.confirmed_at ? formatDate(c.confirmed_at) : '' %><% if (!c.confirmed_at) { %><span class="badge warning">Awaiting</span><% } %></td>
+              <td><span class="badge <%= badgeTone(c.status) %>"><%= labelFor(COMPLAINT_STATUSES, c.status) %></span></td>
+            </tr>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  <% } %>
+</section>
+<%- include('../partials/foot') %>

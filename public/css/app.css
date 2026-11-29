@@ -84,7 +84,11 @@ p { margin: 0 0 1rem; }
 
 /* ------------------------------------------------------------- app shell */
 
-.shell { display: grid; grid-template-columns: 248px 1fr; min-height: 100vh; }
+.shell {
+  display: grid; grid-template-columns: 248px 1fr; min-height: 100vh;
+  /* Keeps the sidebar colour full height on long pages, where the sticky sidebar is one screen tall. */
+  background: linear-gradient(90deg, var(--sidebar-bg) 248px, transparent 248px);
+}
 
 .sidebar {
   background: var(--sidebar-bg);
@@ -103,7 +107,7 @@ p { margin: 0 0 1rem; }
 .brand:hover { text-decoration: none; }
 .brand-mark {
   width: 34px; height: 34px; border-radius: 8px; background: var(--primary);
-  display: grid; place-items: center; font-size: .9rem; color: #fff; flex-shrink: 0;
+  display: grid; place-items: center; font-size: .7rem; font-weight: 800; letter-spacing: .02em; color: #fff; flex-shrink: 0;
 }
 .brand small { display: block; font-weight: 400; font-size: .75rem; color: var(--sidebar-text); }
 
@@ -137,7 +141,7 @@ p { margin: 0 0 1rem; }
 .menu-toggle { display: none; }
 
 @media (max-width: 900px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: 1fr; background: none; }
   .sidebar { position: static; height: auto; padding: .75rem 1rem; gap: .75rem; }
   .sidebar-top { display: flex; justify-content: space-between; align-items: center; }
   .menu-toggle {
@@ -178,6 +182,7 @@ p { margin: 0 0 1rem; }
 
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.25rem 1.35rem; }
 .card + .card { margin-top: 1.25rem; }
+.grid > .card + .card { margin-top: 0; }
 .card-header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
 .card-header h2 { margin: 0; }
 .card.flush { padding: 0; overflow: hidden; }
@@ -338,7 +343,7 @@ fieldset { border: none; padding: 0; margin: 0; min-width: 0; }
 .timeline li { display: grid; grid-template-columns: 12px 1fr; gap: .75rem; }
 .timeline .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--border); margin-top: .35rem; }
 .timeline .dot.done { background: var(--success); }
-.timeline .dot.alert { background: var(--danger); }
+.timeline .dot.danger { background: var(--danger); }
 
 .notice-list { list-style: none; padding: 0; margin: 0; }
 .notice-list li { border-bottom: 1px solid var(--border); }
@@ -360,3 +365,7 @@ details summary { cursor: pointer; color: var(--primary); font-weight: 500; }
 .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); margin-right: .35rem; animation: pulse 2s infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } .meter > span { transition: none; } }
+
+.feedback { white-space: pre-line; background: var(--surface-muted); border-radius: var(--radius-sm); padding: .6rem .8rem; margin: .5rem 0 0; font-size: .92rem; }
+.check { display: flex; gap: .6rem; align-items: flex-start; font-size: .92rem; cursor: pointer; }
+.check input { margin-top: .25rem; }

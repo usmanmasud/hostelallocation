@@ -44,17 +44,18 @@ export const config = Object.freeze({
   },
   databasePath: resolveDatabasePath(env.DATABASE_PATH),
   timezone: env.APP_TIMEZONE || 'Africa/Lagos',
-  escalationCheckMinutes: Math.max(1, integer(env.ESCALATION_CHECK_MINUTES, 15)),
+  /** How often the background jobs check for due allocations and complaints. */
+  jobIntervalMinutes: Math.max(1, integer(env.JOB_INTERVAL_MINUTES, 15)),
+  /** Public base URL (e.g. https://hostel.example.edu); derived from the request when empty. */
+  appUrl: (env.APP_URL || '').replace(/\/+$/, ''),
   bootstrapAdmin: {
     email: env.BOOTSTRAP_ADMIN_EMAIL || 'admin@hostel.local',
     password: env.BOOTSTRAP_ADMIN_PASSWORD || '',
   },
-  mail: {
-    host: env.SMTP_HOST || '',
-    port: integer(env.SMTP_PORT, 587),
-    secure: env.SMTP_SECURE === 'true',
-    user: env.SMTP_USER || '',
-    pass: env.SMTP_PASS || '',
-    from: env.MAIL_FROM || 'Smart Hostel <no-reply@hostel.local>',
+  paystack: {
+    get secretKey() {
+      return env.PAYSTACK_SECRET_KEY || '';
+    },
+    baseUrl: 'https://api.paystack.co',
   },
 });

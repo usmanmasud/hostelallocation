@@ -1,8 +1,8 @@
 <%- include('../partials/head') %>
 <div class="page-header">
   <div>
-    <h1>Rooms</h1>
-    <p>Hostel rooms, their capacity and current occupancy. Each hostel is reserved for one gender.</p>
+    <h1>Room details</h1>
+    <p>Hostels, rooms, capacity and the level each room is for. Rooms are allocated automatically by the system; each hostel is reserved for one gender.</p>
   </div>
 </div>
 
@@ -24,6 +24,13 @@
             <% for (const g of genders) { %><option value="<%= g.value %>" <%= filter.gender === g.value ? 'selected' : '' %>><%= g.label %></option><% } %>
           </select>
         </div>
+        <div class="field">
+          <label for="level-filter">Level</label>
+          <select id="level-filter" name="level">
+            <option value="">All</option>
+            <% for (const l of levels) { %><option value="<%= l %>" <%= filter.level === String(l) ? 'selected' : '' %>><%= l %> Level</option><% } %>
+          </select>
+        </div>
         <button type="submit" class="btn secondary">Filter</button>
       </form>
     </div>
@@ -32,13 +39,14 @@
     <% } else { %>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Hostel</th><th>Room</th><th>Gender</th><th class="num">Occupancy</th><th>Status</th></tr></thead>
+          <thead><tr><th>Hostel</th><th>Room</th><th>Gender</th><th>Level</th><th class="num">Occupancy</th><th>Status</th></tr></thead>
           <tbody>
             <% for (const r of rooms) { const full = r.current_occupancy >= r.capacity; %>
               <tr>
                 <td><%= r.hostel_name %></td>
                 <td><a href="/admin/rooms/<%= r.id %>">Room <%= r.room_number %></a></td>
                 <td><%= labelFor(GENDERS, r.gender) %></td>
+                <td><%= r.level %></td>
                 <td class="num"><%= r.current_occupancy %> / <%= r.capacity %></td>
                 <td><span class="badge <%= full ? 'danger' : r.current_occupancy === 0 ? 'success' : 'warning' %>"><%= full ? 'Full' : r.current_occupancy === 0 ? 'Empty' : 'Has space' %></span></td>
               </tr>
@@ -72,6 +80,14 @@
             <% for (const g of genders) { %><option value="<%= g.value %>" <%= values.gender === g.value ? 'selected' : '' %>><%= g.label %></option><% } %>
           </select>
           <%- include('../partials/field-error', { name: 'gender' }) %>
+        </div>
+        <div class="field <%= errors.level ? 'invalid' : '' %>">
+          <label for="level">Level the room is for</label>
+          <select id="level" name="level" required>
+            <option value="">Select…</option>
+            <% for (const l of levels) { %><option value="<%= l %>" <%= String(values.level) === String(l) ? 'selected' : '' %>><%= l %> Level</option><% } %>
+          </select>
+          <%- include('../partials/field-error', { name: 'level' }) %>
         </div>
         <div class="field <%= errors.capacity ? 'invalid' : '' %>">
           <label for="capacity">Capacity (beds)</label>

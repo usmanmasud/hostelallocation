@@ -1,39 +1,54 @@
 import { Router } from 'express';
-import { ALLOCATION_MODES, ROLES, ROLE_LABELS } from '../lib/constants.js';
+import { ADMIN_ROLES, ALLOCATION_DEADLINE_HOURS, ROLES, ROLE_LABELS } from '../lib/constants.js';
 import { notFound } from '../lib/errors.js';
 import { Form, parseId } from '../lib/validation.js';
 import { requireRole } from '../middleware/auth.js';
 import * as complaints from '../repositories/complaints.js';
-import * as notifications from '../repositories/notifications.js';
 import * as settings from '../repositories/settings.js';
 import * as students from '../repositories/students.js';
 import * as users from '../repositories/users.js';
 import {
   createStaffAccount,
+  removeAccount,
   resetPassword,
   setAccountActive,
   updateAccount,
 } from '../services/accountService.js';
-import { runEscalationCheck } from '../services/escalationService.js';
+import { runBackgroundJobs } from '../services/scheduler.js';
 
+/** The System Administrator/Coordinator section of the admin dashboard (FR16, FR17). */
 const router = Router();
 router.use(requireRole(ROLES.SYSTEM_ADMIN));
 
 const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }));
-const STAFF_ROLE_OPTIONS = ROLE_OPTIONS.filter((role) => role.value !== ROLES.STUDENT);
+const ADMIN_ROLE_OPTIONS = ROLE_OPTIONS.filter((role) => ADMIN_ROLES.includes(role.value));
 
 router.get('/', (req, res) => {
   const counts = Object.fromEntries(users.countsByRole().map((row) => [row.role, row.count]));
   res.render('system/overview', {
-    title: 'System overview',
+    title: 'System Administrator',
     counts,
     complaintCounts: complaints.countsByStatus(),
+    awaitingAllocation: students.countAwaitingAllocation(),
     settings: settings.getAll(),
-    recentEmails: notifications.listEmails(5),
+    lastRun: req.session.lastJobRun ?? null,
   });
+  delete req.session.lastJobRun;
 });
 
-// ---------------------------------------------------------------- users
+/** Runs automatic allocation and the complaint check immediately instead of waiting for the timer. */
+router.post('/jobs/run', (req, res) => {
+  const { allocation, complaints: complaintResult } = runBackgroundJobs();
+  req.session.lastJobRun = {
+    placed: allocation.placedCount,
+    reminders: complaintResult.reminderIds.length,
+    escalated: complaintResult.escalatedIds.length,
+  };
+  req.flash('success', 'Background checks completed.');
+  res.redirect('/system');
+});
+
+// ---------------------------------------------------------------- users (FR16)
 
 router.get('/users', (req, res) => {
   const filter = {
@@ -44,7 +59,7 @@ router.get('/users', (req, res) => {
 });
 
 function renderNewUser(res, { values = {}, errors = {}, status = 200 } = {}) {
-  res.status(status).render('system/user-new', { title: 'New staff account', roles: STAFF_ROLE_OPTIONS, values, errors });
+  res.status(status).render('system/user-new', { title: 'New admin account', roles: ADMIN_ROLE_OPTIONS, values, errors });
 }
 
 router.get('/users/new', (req, res) => renderNewUser(res));
@@ -53,7 +68,7 @@ router.post('/users', async (req, res) => {
   const form = new Form(req.body)
     .text('name', { label: 'Full name', min: 3, max: 100 })
     .email('email')
-    .oneOf('role', STAFF_ROLE_OPTIONS, { label: 'Role' })
+    .oneOf('role', ADMIN_ROLE_OPTIONS, { label: 'Role' })
     .password('password', { confirmField: 'confirmPassword' });
   const { password: _password, ...safeValues } = form.values;
   if (!form.valid) return renderNewUser(res, { values: safeValues, errors: form.errors, status: 422 });
@@ -109,14 +124,26 @@ router.post('/users/:id/reset-password', async (req, res) => {
   res.redirect(`/system/users/${user.id}`);
 });
 
-// ---------------------------------------------------------------- settings
+router.post('/users/:id/delete', (req, res) => {
+  const user = findUserOr404(req.params.id);
+  removeAccount(req.user.id, user.id);
+  req.flash('success', `${user.name}'s account has been removed.`);
+  res.redirect('/system/users');
+});
+
+// ---------------------------------------------------------------- settings (FR17)
 
 function settingsValues(current) {
   return { ...current, courses: current.courses.join('\n') };
 }
 
 function renderSettings(res, { values, errors = {}, status = 200 }) {
-  res.status(status).render('system/settings', { title: 'System settings', modes: ALLOCATION_MODES, values, errors });
+  res.status(status).render('system/settings', {
+    title: 'System settings',
+    maxDelay: ALLOCATION_DEADLINE_HOURS - 1,
+    values,
+    errors,
+  });
 }
 
 router.get('/settings', (req, res) => {
@@ -125,42 +152,20 @@ router.get('/settings', (req, res) => {
 
 router.post('/settings', (req, res) => {
   const form = new Form(req.body)
-    .integer('escalationDays', { label: 'Escalation time limit', min: 1, max: 60 })
-    .text('deanName', { label: 'Dean name', min: 3, max: 100 })
-    .email('deanEmail', { label: 'Dean email address' })
-    .integer('hostelFee', { label: 'Hostel fee', min: 0, max: 100_000_000 })
-    .text('currency', { label: 'Currency code', min: 3, max: 3 })
+    .integer('escalationHours', { label: 'Complaint time limit', min: 1, max: 720 })
+    .integer('allocationDelayHours', { label: 'Allocation delay', min: 0, max: ALLOCATION_DEADLINE_HOURS - 1 })
+    .integer('hostelFee', { label: 'Hostel fee', min: 100, max: 10_000_000 })
     .text('academicSession', { label: 'Academic session', max: 20 })
-    .oneOf('allocationMode', ALLOCATION_MODES, { label: 'Allocation mode' })
     .text('courses', { label: 'Courses', max: 5000 });
 
-  const currency = form.values.currency.toUpperCase();
-  if (form.values.currency && !/^[A-Z]{3}$/.test(currency)) form.fail('currency', 'Use a three-letter currency code such as NGN.');
   const courses = [...new Set(form.values.courses.split(/\r?\n/).map((c) => c.trim()).filter(Boolean))];
   if (form.values.courses && courses.length === 0) form.fail('courses', 'List at least one course.');
   if (courses.some((course) => course.length > 100)) form.fail('courses', 'Each course name must be at most 100 characters.');
   if (!form.valid) return renderSettings(res, { values: form.values, errors: form.errors, status: 422 });
 
-  settings.update({ ...form.values, currency, courses });
+  settings.update({ ...form.values, courses });
   req.flash('success', 'Settings saved.');
   res.redirect('/system/settings');
-});
-
-// ---------------------------------------------------------------- escalation
-
-router.get('/outbox', (req, res) => {
-  res.render('system/outbox', { title: 'Escalation emails', emails: notifications.listEmails() });
-});
-
-router.post('/escalation/run', async (req, res) => {
-  const { escalatedIds } = await runEscalationCheck();
-  req.flash(
-    escalatedIds.length ? 'success' : 'info',
-    escalatedIds.length
-      ? `Escalated ${escalatedIds.length} complaint(s) to the Dean of Student Affairs.`
-      : 'No complaints are past the escalation time limit.',
-  );
-  res.redirect('/system/outbox');
 });
 
 export default router;

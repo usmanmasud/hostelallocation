@@ -1,7 +1,7 @@
 # Render Blueprint: Dashboard -> New -> Blueprint -> select this repository.
 services:
   - type: web
-    name: smart-hostel
+    name: buk-hostel-management
     runtime: node
     plan: free
     buildCommand: npm ci --omit=dev
@@ -18,6 +18,10 @@ services:
         value: admin@hostel.local
       # Entered in the Render dashboard when the blueprint is created; never committed.
       - key: BOOTSTRAP_ADMIN_PASSWORD
+        sync: false
+      # Paystack secret key (sk_test_... or sk_live_...). Set the webhook URL in the
+      # Paystack dashboard to https://<your-service>.onrender.com/paystack/webhook
+      - key: PAYSTACK_SECRET_KEY
         sync: false
     # The free plan has no persistent disk: the SQLite database is reset on every
     # restart or deploy. To keep data, switch to a paid plan and uncomment:

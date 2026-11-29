@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { transaction } from '../db/connection.js';
-import { GENDERS, ROLES } from '../lib/constants.js';
-import { DomainError } from '../lib/errors.js';
+import { ROLES } from '../lib/constants.js';
+import { HOUR_MS, nowIso } from '../lib/time.js';
 import * as allocations from '../repositories/allocations.js';
 import * as rooms from '../repositories/rooms.js';
+import * as settings from '../repositories/settings.js';
 import * as students from '../repositories/students.js';
 import { compareProfiles, compatibilityScore, personalScore, profileFromRow } from './matching/compatibility.js';
 import { optimizeAssignment } from './matching/optimizer.js';
@@ -12,7 +13,7 @@ import { notifyRole, notifyUser } from './notificationService.js';
 /**
  * Chooses the rooms a matching run may fill: every partly filled room (so existing
  * occupants get roommates before new rooms are opened), then empty rooms in order until
- * there is a bed for every waiting student. `roomsWithSpace` must list partial rooms first.
+ * there is a bed for every applicant. `roomsWithSpace` must list partial rooms first.
  */
 export function selectCandidateRooms(roomsWithSpace, studentCount) {
   const selected = roomsWithSpace.filter((room) => room.current_occupancy > 0);
@@ -28,7 +29,7 @@ export function selectCandidateRooms(roomsWithSpace, studentCount) {
 }
 
 /** Recomputes every occupant's personal compatibility score after a room's membership changes. */
-export function refreshRoomScores(roomId) {
+function refreshRoomScores(roomId) {
   const occupants = allocations.listOccupants(roomId);
   const profiles = occupants.map(profileFromRow);
   occupants.forEach((occupant, index) => {
@@ -37,13 +38,15 @@ export function refreshRoomScores(roomId) {
   });
 }
 
-function allocateGroup(gender, batchId) {
-  const waiting = students.listAwaitingAllocation(gender);
+/** Matches every waiting applicant of one gender and level into the rooms for that level. */
+function allocateGroup({ gender, level }, batchId) {
+  const waiting = students.listAwaitingAllocation(gender, level);
   if (waiting.length === 0) return null;
 
-  const candidateRooms = selectCandidateRooms(rooms.listWithSpace(gender), waiting.length);
+  const candidateRooms = selectCandidateRooms(rooms.listWithSpace(gender, level), waiting.length);
   const beds = candidateRooms.reduce((sum, room) => sum + room.capacity - room.current_occupancy, 0);
-  // When beds run out, the students who submitted preferences earliest are placed first.
+  // Applications close when beds run out, so this only bites if rooms were reduced after
+  // students applied; the earliest applicants are then placed first.
   const toPlace = waiting.slice(0, beds);
   const unplaced = waiting.slice(beds);
 
@@ -65,37 +68,44 @@ function allocateGroup(gender, batchId) {
     allocations.create({ studentId: student.id, roomId: room.id, batchId });
     rooms.adjustOccupancy(room.id, 1);
     touchedRooms.add(room.id);
-    return { studentId: student.id, name: student.name, roomId: room.id, room };
+    return { studentId: student.id, name: student.name, room };
   });
-  touchedRooms.forEach(refreshRoomScores);
+  touchedRooms.forEach((roomId) => refreshRoomScores(roomId));
 
-  return { gender, method: result.method, placed, unplaced, roomsUsed: touchedRooms.size };
+  return { gender, level, method: result.method, placed, unplaced, roomsUsed: touchedRooms.size };
 }
 
 /**
- * Runs the matching engine for every student waiting for a room (optionally only one
- * gender, since rooms are single-gender), saves the allocations and sends notifications.
+ * Runs the matching engine for the given gender/level groups (by default every group with
+ * waiting applicants), saves the allocations and sends notifications.
  */
-export function runAllocation({ genders = GENDERS.map((g) => g.value) } = {}) {
+export function runAllocation({ groups } = {}) {
   const batchId = randomUUID();
-  const groups = transaction(() => {
-    const results = genders.map((gender) => allocateGroup(gender, batchId)).filter(Boolean);
-    notifyAboutRun(results);
-    return results;
+  const results = transaction(() => {
+    const targets = groups ?? students.waitingGroups();
+    const done = targets.map((group) => allocateGroup(group, batchId)).filter(Boolean);
+    notifyAboutRun(done);
+    return done;
   });
-
-  const placed = groups.flatMap((group) => group.placed);
-  const scores = placed
-    .map((p) => allocations.findActiveByStudent(p.studentId)?.compatibility_score)
-    .filter((score) => score != null);
-
   return {
     batchId,
-    groups,
-    placedCount: placed.length,
-    unplacedCount: groups.reduce((sum, group) => sum + group.unplaced.length, 0),
-    averageScore: scores.length ? scores.reduce((a, b) => a + b, 0) / scores.length : null,
+    groups: results,
+    placedCount: results.reduce((sum, group) => sum + group.placed.length, 0),
+    unplacedCount: results.reduce((sum, group) => sum + group.unplaced.length, 0),
   };
+}
+
+/**
+ * The automatic allocation job (FR3). A level is matched once its earliest waiting
+ * application is `allocationDelayHours` old, so applicants who apply close together are
+ * compared together, and every application is allocated within 24 hours.
+ */
+export function runDueAllocations({ now = new Date() } = {}) {
+  const delayHours = settings.get('allocationDelayHours');
+  const cutoff = nowIso(new Date(now.getTime() - delayHours * HOUR_MS));
+  const groups = students.waitingGroups(cutoff).map(({ gender, level }) => ({ gender, level }));
+  if (groups.length === 0) return { batchId: null, groups: [], placedCount: 0, unplacedCount: 0 };
+  return runAllocation({ groups });
 }
 
 function notifyAboutRun(groups) {
@@ -104,7 +114,7 @@ function notifyAboutRun(groups) {
       const student = students.findById(studentId);
       notifyUser(student.user_id, {
         subject: 'Your hostel room has been allocated',
-        body: `You have been allocated ${room.hostel_name}, Room ${room.room_number}. View your roommates and compatibility score on the allocation page.`,
+        body: `You have been allocated ${room.hostel_name}, Room ${room.room_number}. View your roommate and compatibility score, then pay your hostel fee.`,
         link: '/student/allocation',
       });
     }
@@ -112,30 +122,23 @@ function notifyAboutRun(groups) {
   const placedCount = groups.reduce((sum, group) => sum + group.placed.length, 0);
   const unplacedCount = groups.reduce((sum, group) => sum + group.unplaced.length, 0);
   if (placedCount > 0 || unplacedCount > 0) {
-    const shortage = unplacedCount > 0 ? ` ${unplacedCount} student(s) could not be placed because no beds are free.` : '';
+    const levels = [...new Set(groups.map((group) => `${group.level} Level`))].join(', ');
+    const shortage = unplacedCount > 0 ? ` ${unplacedCount} applicant(s) could not be placed because no beds are free.` : '';
     notifyRole(ROLES.HOSTEL_ADMIN, {
       subject: placedCount === 1 ? 'New room allocation made' : `${placedCount} new room allocations made`,
-      body: `${placedCount} student(s) were allocated rooms by the matching engine.${shortage}`,
+      body: `The matching engine allocated ${placedCount} student(s) (${levels}).${shortage}`,
       link: '/admin/allocations',
     });
   }
 }
 
-/** Ends a student's current allocation (for example when they leave the hostel). */
-export function vacateAllocation(allocationId) {
-  transaction(() => {
-    const allocation = allocations.findById(allocationId);
-    if (!allocation || allocation.vacated_at) throw new DomainError('That allocation is no longer active.');
-    allocations.markVacated(allocationId);
-    rooms.adjustOccupancy(allocation.room_id, -1);
-    refreshRoomScores(allocation.room_id);
-    const student = students.findById(allocation.student_id);
-    notifyUser(student.user_id, {
-      subject: 'Your room allocation has ended',
-      body: 'Your hostel room allocation was ended by the hostel administrator.',
-      link: '/student/allocation',
-    });
-  });
+/** Frees a student's bed, for example before their account is removed. */
+export function releaseAllocation(studentId) {
+  const allocation = allocations.findActiveByStudent(studentId);
+  if (!allocation) return;
+  allocations.markVacated(allocation.id);
+  rooms.adjustOccupancy(allocation.room_id, -1);
+  refreshRoomScores(allocation.room_id);
 }
 
 /** The student's allocation with each roommate and a per-criterion comparison against them. */

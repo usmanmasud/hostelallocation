@@ -2,7 +2,7 @@
 <div class="page-header">
   <div>
     <h1>Students</h1>
-    <p>Every registered student with their preference, allocation and payment status in one view.</p>
+    <p>Every registered student with their application, allocation and Paystack payment status in one view.</p>
   </div>
 </div>
 <section class="card flush">
@@ -24,8 +24,15 @@
         <select id="allocation" name="allocation">
           <option value="">All</option>
           <option value="allocated" <%= filter.allocation === 'allocated' ? 'selected' : '' %>>Allocated</option>
-          <option value="waiting" <%= filter.allocation === 'waiting' ? 'selected' : '' %>>Waiting for a room</option>
-          <option value="no_preferences" <%= filter.allocation === 'no_preferences' ? 'selected' : '' %>>No preferences yet</option>
+          <option value="waiting" <%= filter.allocation === 'waiting' ? 'selected' : '' %>>Applied, waiting for a room</option>
+          <option value="not_applied" <%= filter.allocation === 'not_applied' ? 'selected' : '' %>>Not applied</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="level">Level</label>
+        <select id="level" name="level">
+          <option value="">All</option>
+          <% for (const l of levels) { %><option value="<%= l %>" <%= filter.level === String(l) ? 'selected' : '' %>><%= l %> Level</option><% } %>
         </select>
       </div>
       <button type="submit" class="btn secondary">Filter</button>
@@ -45,11 +52,11 @@
               <td><%= labelFor(GENDERS, s.gender) %></td>
               <td class="nowrap">
                 <% if (s.allocation_id) { %><%= s.hostel_name %> <%= s.room_number %>
-                <% } else if (s.has_preferences) { %><span class="badge warning">Waiting</span>
-                <% } else { %><span class="badge">No preferences</span><% } %>
+                <% } else if (s.date_applied) { %><span class="badge warning">Waiting</span>
+                <% } else { %><span class="badge">Not applied</span><% } %>
               </td>
               <td class="num"><%= s.allocation_id ? score(s.compatibility_score) : '—' %></td>
-              <td><a href="/admin/payments/<%= s.id %>"><span class="badge <%= badgeTone(s.payment_status) %>"><%= labelFor(PAYMENT_STATUSES, s.payment_status) %></span></a></td>
+              <td><% if (s.payment_status) { %><span class="badge <%= badgeTone(s.payment_status) %>"><%= labelFor(PAYMENT_STATUSES, s.payment_status) %></span><% } else { %><span class="muted">—</span><% } %></td>
             </tr>
           <% } %>
         </tbody>

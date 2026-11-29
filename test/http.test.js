@@ -1,13 +1,21 @@
 import { resetDatabase } from './setup.js';
 import assert from 'node:assert/strict';
-import { after, before, describe, test } from 'node:test';
+import { createHmac } from 'node:crypto';
+import { after, before, describe, mock, test } from 'node:test';
 import { createApp } from '../src/app.js';
 import { ROLES } from '../src/lib/constants.js';
+import { HOUR_MS } from '../src/lib/time.js';
 import { hashPassword } from '../src/lib/password.js';
+import * as complaints from '../src/repositories/complaints.js';
+import * as payments from '../src/repositories/payments.js';
+import * as settings from '../src/repositories/settings.js';
+import * as students from '../src/repositories/students.js';
 import * as users from '../src/repositories/users.js';
+import { runComplaintCheck } from '../src/services/escalationService.js';
 
 let server;
 let baseUrl;
+const realFetch = globalThis.fetch;
 
 /** A minimal browser: keeps cookies, reads CSRF tokens from pages and never follows redirects. */
 class Browser {
@@ -21,10 +29,9 @@ class Browser {
       headers['Content-Type'] = 'application/x-www-form-urlencoded';
       body = new URLSearchParams({ _csrf: this.csrf, ...form }).toString();
     }
-    const response = await fetch(baseUrl + path, { method, headers, body, redirect: 'manual' });
+    const response = await realFetch(baseUrl + path, { method, headers, body, redirect: 'manual' });
     for (const cookie of response.headers.getSetCookie()) {
-      const [pair] = cookie.split(';');
-      const [name, value] = pair.split('=');
+      const [name, value] = cookie.split(';')[0].split('=');
       this.cookies.set(name, value);
     }
     const text = await response.text();
@@ -47,8 +54,21 @@ class Browser {
   }
 }
 
+/** Sends Paystack API calls to a fake that approves every payment for the hostel fee. */
+function fakePaystack() {
+  mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    if (!String(url).startsWith('https://api.paystack.co')) return realFetch(url, init);
+    const { pathname } = new URL(url);
+    const data = pathname.startsWith('/transaction/initialize')
+      ? { authorization_url: 'https://checkout.paystack.com/test-session' }
+      : { status: 'success', amount: 4_500_000, currency: 'NGN', paid_at: new Date().toISOString(), gateway_response: 'Approved' };
+    return new Response(JSON.stringify({ status: true, data }), { headers: { 'Content-Type': 'application/json' } });
+  });
+}
+
 before(async () => {
   resetDatabase();
+  settings.update({ allocationDelayHours: 0, hostelFee: 45000 });
   const passwordHash = await hashPassword('Staff@1234');
   users.create({ name: 'Sys Admin', email: 'sys@test.local', passwordHash, role: ROLES.SYSTEM_ADMIN });
   users.create({ name: 'Hostel Admin', email: 'hostel@test.local', passwordHash, role: ROLES.HOSTEL_ADMIN });
@@ -57,9 +77,12 @@ before(async () => {
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
 
-after(() => server?.close());
+after(() => {
+  mock.restoreAll();
+  server?.close();
+});
 
-const PREFERENCES = { sleepSchedule: 'early', cleanliness: 'very_tidy', noiseTolerance: 'quiet', studyHabits: 'in_room', socialStyle: 'reserved' };
+const PREFERENCES = { sleepSchedule: 'early', socialHabits: 'privacy', noiseTolerance: 'quiet', studyHabits: 'in_room' };
 
 async function registerStudent(browser, overrides = {}) {
   await browser.get('/register');
@@ -79,7 +102,8 @@ async function registerStudent(browser, overrides = {}) {
 
 describe('end-to-end workflow', () => {
   const student = new Browser();
-  const admin = new Browser();
+  const hostelAdmin = new Browser();
+  const dean = new Browser();
   const system = new Browser();
 
   test('anonymous visitors are sent to the sign-in page', async () => {
@@ -88,166 +112,174 @@ describe('end-to-end workflow', () => {
     assert.equal(response.location, '/login');
   });
 
-  test('registration validates input and creates the account', async () => {
+  test('registration validates input and creates the account (FR1)', async () => {
     const invalid = await registerStudent(student, { email: 'not-an-email', confirmPassword: 'different1' });
     assert.equal(invalid.status, 422);
     assert.match(invalid.text, /not a valid email address/);
-    assert.match(invalid.text, /Passwords do not match/);
 
-    const created = await registerStudent(student);
-    assert.equal(created.status, 302);
-    assert.equal(created.location, '/login');
-
-    const duplicate = await registerStudent(new Browser());
-    assert.equal(duplicate.status, 409);
+    assert.equal((await registerStudent(student)).location, '/login');
+    assert.equal((await registerStudent(new Browser())).status, 409);
   });
 
   test('form submissions without a valid CSRF token are rejected', async () => {
     const browser = new Browser();
     await browser.get('/login');
     browser.csrf = 'forged';
-    const response = await browser.post('/login', { email: 'amina@test.local', password: 'Student123' });
-    assert.equal(response.status, 403);
+    assert.equal((await browser.post('/login', { email: 'amina@test.local', password: 'Student123' })).status, 403);
   });
 
-  test('wrong passwords are refused and repeated failures are throttled', async () => {
+  test('repeated failed sign-ins are throttled', async () => {
     const browser = new Browser();
     for (let attempt = 0; attempt < 5; attempt += 1) {
       assert.equal((await browser.login('nobody@test.local', 'wrong-password')).status, 401);
     }
-    const blocked = await browser.login('nobody@test.local', 'wrong-password');
-    assert.equal(blocked.status, 429);
-    assert.match(blocked.text, /Too many failed attempts/);
+    assert.match((await browser.login('nobody@test.local', 'wrong-password')).text, /Too many failed attempts/);
   });
 
-  test('a student signs in and submits preferences', async () => {
-    const login = await student.login('amina@test.local', 'Student123');
-    assert.equal(login.location, '/student');
-
-    const dashboard = await student.get('/student');
-    assert.match(dashboard.text, /CSC\/2026\/001/);
-    assert.match(dashboard.text, /fill in your room preferences/i);
-
-    const incomplete = await student.post('/student/preferences', { sleepSchedule: 'early' });
-    assert.equal(incomplete.status, 422);
-
-    const saved = await student.post('/student/preferences', PREFERENCES);
-    assert.equal(saved.status, 302);
+  test('applications are closed while no room exists for the student\'s level', async () => {
+    assert.equal((await student.login('amina@test.local', 'Student123')).location, '/student');
+    assert.match((await student.get('/student/apply')).text, /Applications for 100 Level are closed/);
+    assert.equal((await student.post('/student/apply', PREFERENCES)).status, 302);
+    assert.match((await student.get('/student')).text, /are closed because all rooms/);
   });
 
-  test('students cannot open administrator pages', async () => {
-    assert.equal((await student.get('/admin')).status, 403);
-    assert.equal((await student.get('/system/users')).status, 403);
-  });
-
-  test('the hostel administrator adds a room and runs matching', async () => {
-    assert.equal((await admin.login('hostel@test.local', 'Staff@1234')).location, '/admin');
-
-    await admin.get('/admin/rooms');
-    const room = await admin.post('/admin/rooms', { hostelName: 'Excellence Hall', roomNumber: 'E1', gender: 'female', capacity: '2' });
+  test('the Hostel Administrator manages room details with levels (FR19)', async () => {
+    assert.equal((await hostelAdmin.login('hostel@test.local', 'Staff@1234')).location, '/admin');
+    await hostelAdmin.get('/admin/rooms');
+    const room = await hostelAdmin.post('/admin/rooms', { hostelName: 'Excellence Hall', roomNumber: 'E1', gender: 'female', level: '100', capacity: '2' });
     assert.equal(room.status, 302);
-    await admin.get('/admin/rooms');
-    const wrongGender = await admin.post('/admin/rooms', { hostelName: 'Excellence Hall', roomNumber: 'E2', gender: 'male', capacity: '2' });
-    assert.equal(wrongGender.status, 302);
-    assert.match((await admin.get('/admin/rooms')).text, /is a female hostel/);
+    assert.match((await hostelAdmin.get('/admin/rooms')).text, /Room E1/);
+    assert.doesNotMatch((await hostelAdmin.get('/admin/allocations')).text, /Run matching/, 'admins do not allocate by hand');
+  });
 
-    await admin.get('/admin/allocations');
-    const run = await admin.post('/admin/allocations/run');
-    assert.equal(run.location, '/admin/allocations');
-    const page = await admin.get('/admin/allocations');
-    assert.match(page.text, /Students allocated<\/dt><dd>1/);
+  test('the student applies while rooms are available (FR2)', async () => {
+    await student.get('/student/apply');
+    assert.equal((await student.post('/student/apply', { sleepSchedule: 'early' })).status, 422);
+    assert.equal((await student.post('/student/apply', PREFERENCES)).location, '/student');
+    assert.match((await student.get('/student')).text, /allocated a room and roommate automatically within 24 hours/);
+  });
 
-    const stats = JSON.parse((await admin.get('/admin/occupancy.json')).text);
+  test('each role sees only its own section (FR18)', async () => {
+    for (const path of ['/admin', '/dean', '/system']) assert.equal((await student.get(path)).status, 403, path);
+    assert.equal((await hostelAdmin.get('/dean')).status, 403);
+    assert.equal((await hostelAdmin.get('/system')).status, 403);
+  });
+
+  test('the System Administrator creates a Dean account (FR16)', async () => {
+    assert.equal((await system.login('sys@test.local', 'Staff@1234')).location, '/system');
+    await system.get('/system/users/new');
+    const created = await system.post('/system/users', {
+      name: 'Prof. Dean', email: 'dean@test.local', role: 'dean', password: 'Deanpass1', confirmPassword: 'Deanpass1',
+    });
+    assert.equal(created.location, '/system/users');
+    assert.equal((await dean.login('dean@test.local', 'Deanpass1')).location, '/dean');
+  });
+
+  test('the automatic allocation places the applicant and notifies the Hostel Administrator (FR3, FR5, FR15)', async () => {
+    await system.get('/system');
+    assert.equal((await system.post('/system/jobs/run')).location, '/system');
+
+    assert.match((await student.get('/student/allocation')).text, /Excellence Hall — Room E1/);
+    assert.match((await student.get('/student/apply')).text, /can no longer be changed/);
+    assert.match((await hostelAdmin.get('/notifications')).text, /New room allocation made/);
+    const stats = JSON.parse((await hostelAdmin.get('/admin/occupancy.json')).text);
     assert.equal(stats.occupiedBeds, 1);
-    assert.equal(stats.beds, 2);
   });
 
-  test('the student sees the allocation and can no longer change preferences', async () => {
-    const page = await student.get('/student/allocation');
-    assert.match(page.text, /Excellence Hall — Room E1/);
-    assert.match((await student.get('/student/preferences')).text, /preferences are locked/);
-    assert.match((await student.get('/notifications')).text, /Your hostel room has been allocated/);
+  test('the student pays through Paystack and sees the result (FR6, FR7)', async () => {
+    fakePaystack();
+    await student.get('/student/payment');
+    const started = await student.post('/student/payment');
+    assert.equal(started.status, 303);
+    assert.equal(started.location, 'https://checkout.paystack.com/test-session');
+
+    const profile = students.findByUserId(users.list({ search: 'amina@test.local' })[0].id);
+    const [attempt] = payments.listByStudent(profile.id);
+    assert.equal(attempt.status, 'pending');
+
+    const callback = await student.get(`/student/payment/callback?reference=${encodeURIComponent(attempt.paystack_reference)}`);
+    assert.equal(callback.location, '/student/payment');
+    const page = await student.get('/student/payment');
+    assert.match(page.text, /Payment successful/);
+    assert.doesNotMatch(page.text, /Pay with Paystack/);
+    mock.restoreAll();
   });
 
-  test('complaints flow from the student to the administrator and back', async () => {
+  test('another student cannot use someone else\'s payment reference', async () => {
+    const other = new Browser();
+    await registerStudent(other, { email: 'other@test.local', matricNumber: 'CSC/2026/002' });
+    await other.login('other@test.local', 'Student123');
+    const [attempt] = payments.listByStudent(students.findByUserId(users.list({ search: 'amina@test.local' })[0].id).id);
+    assert.equal((await other.get(`/student/payment/callback?reference=${attempt.paystack_reference}`)).status, 404);
+    assert.equal((await other.get('/student/complaints/1')).status, 404);
+  });
+
+  test('complaints: opening marks them seen and feedback reaches the student (FR8–FR10)', async () => {
     await student.get('/student/complaints/new');
     const submitted = await student.post('/student/complaints', {
       category: 'plumbing',
       title: 'Leaking bathroom tap',
       description: 'The bathroom tap has been leaking for two days.',
     });
-    assert.equal(submitted.status, 302);
     const complaintPath = submitted.location;
     const id = complaintPath.split('/').pop();
+    assert.match((await student.get(complaintPath)).text, /Not yet seen/);
 
-    await admin.get(`/admin/complaints/${id}`);
-    const missingResponse = await admin.post(`/admin/complaints/${id}`, { status: 'resolved', adminResponse: '' });
-    assert.equal(missingResponse.status, 422);
-    const resolved = await admin.post(`/admin/complaints/${id}`, { status: 'resolved', adminResponse: 'Washer replaced.' });
-    assert.equal(resolved.status, 302);
+    assert.match((await hostelAdmin.get(`/admin/complaints/${id}`)).text, /marked it as seen, but it still needs feedback/);
+    assert.match((await student.get(complaintPath)).text, /Seen by the Hostel Administrator/);
+
+    assert.equal((await hostelAdmin.post(`/admin/complaints/${id}`, { feedback: '' })).status, 422);
+    await hostelAdmin.get(`/admin/complaints/${id}`);
+    await hostelAdmin.post(`/admin/complaints/${id}`, { feedback: 'Washer replaced.', resolve: '1' });
 
     const view = await student.get(complaintPath);
-    assert.match(view.text, /Resolved/);
     assert.match(view.text, /Washer replaced\./);
+    assert.match(view.text, /Resolved/);
   });
 
-  test('students only see their own complaints', async () => {
-    const other = new Browser();
-    await registerStudent(other, { email: 'other@test.local', matricNumber: 'CSC/2026/002' });
-    await other.login('other@test.local', 'Student123');
-    assert.equal((await other.get('/student/complaints/1')).status, 404);
+  test('an unattended complaint escalates to the Dean, who confirms it (FR12, FR13)', async () => {
+    const profile = students.findByUserId(users.list({ search: 'amina@test.local' })[0].id);
+    const id = complaints.create({
+      studentId: profile.id,
+      category: 'security',
+      title: 'Broken gate lock',
+      description: 'The side gate lock has been broken for days.',
+      submittedAt: new Date(Date.now() - 49 * HOUR_MS).toISOString(),
+    });
+    runComplaintCheck();
+
+    assert.match((await dean.get('/dean')).text, /Broken gate lock/);
+    assert.match((await hostelAdmin.get(`/admin/complaints/${id}`)).text, /now handled in the Dean's section/);
+
+    await dean.get(`/dean/complaints/${id}`);
+    const confirmed = await dean.post(`/dean/complaints/${id}`, { confirmation: 'Works will replace the lock today.', status: 'resolved' });
+    assert.equal(confirmed.location, `/dean/complaints/${id}`);
+    assert.match((await student.get(`/student/complaints/${id}`)).text, /Confirmed by the Dean/);
+    assert.match((await student.get(`/student/complaints/${id}`)).text, /Works will replace the lock today\./);
   });
 
-  test('the administrator records a payment and the student sees it', async () => {
-    const studentRow = users.list({ search: 'amina@test.local' })[0];
-    const { findByUserId } = await import('../src/repositories/students.js');
-    const profile = findByUserId(studentRow.id);
-
-    await admin.get(`/admin/payments/${profile.id}`);
-    const updated = await admin.post(`/admin/payments/${profile.id}`, { amount: '45000', status: 'paid', reference: 'RCPT-1', note: '' });
-    assert.equal(updated.status, 302);
-
-    const page = await student.get('/student/payment');
-    assert.match(page.text, /Paid/);
-    assert.match(page.text, /RCPT-1/);
-  });
-
-  test('the system administrator updates settings and deactivates an account', async () => {
-    assert.equal((await system.login('sys@test.local', 'Staff@1234')).status, 302);
-    assert.equal((await system.get('/admin')).status, 403);
-
+  test('the System Administrator updates settings and removes an account (FR16, FR17)', async () => {
     await system.get('/system/settings');
-    const invalid = await system.post('/system/settings', { escalationDays: '0' });
-    assert.equal(invalid.status, 422);
+    assert.equal((await system.post('/system/settings', { escalationHours: '0' })).status, 422);
     const saved = await system.post('/system/settings', {
-      escalationDays: '5',
-      deanName: 'Prof. Dean',
-      deanEmail: 'dean@school.edu',
-      hostelFee: '50000',
-      currency: 'ngn',
-      academicSession: '2026/2027',
-      allocationMode: 'batch',
-      courses: 'Computer Science\nLaw\nLaw',
+      escalationHours: '72', allocationDelayHours: '4', hostelFee: '50000', academicSession: '2026/2027', courses: 'Computer Science\nLaw',
     });
     assert.equal(saved.status, 302);
-    assert.match((await system.get('/system/settings')).text, /value="5"/);
+    assert.equal(settings.get('escalationHours'), 72);
 
-    const studentUser = users.list({ search: 'amina@test.local' })[0];
-    await system.get(`/system/users/${studentUser.id}`);
-    await system.post(`/system/users/${studentUser.id}/status`, { active: '0' });
-
-    const afterDeactivation = await student.get('/student');
-    assert.equal(afterDeactivation.status, 302, 'a deactivated user is signed out on the next request');
-    const relogin = await new Browser().login('amina@test.local', 'Student123');
-    assert.equal(relogin.status, 401);
-    assert.match(relogin.text, /deactivated/);
+    const other = users.list({ search: 'other@test.local' })[0];
+    await system.get(`/system/users/${other.id}`);
+    assert.equal((await system.post(`/system/users/${other.id}/delete`)).location, '/system/users');
+    assert.equal(users.findById(other.id), undefined);
   });
 
-  test('the last System Administrator cannot be deactivated', async () => {
-    const self = users.list({ search: 'sys@test.local' })[0];
-    await system.get(`/system/users/${self.id}`);
-    await system.post(`/system/users/${self.id}/status`, { active: '0' });
-    assert.equal(users.findById(self.id).is_active, 1);
+  test('the Paystack webhook requires a valid signature', async () => {
+    const body = JSON.stringify({ event: 'charge.success', data: { reference: 'unknown-ref' } });
+    const post = (signature) =>
+      realFetch(`${baseUrl}/paystack/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-paystack-signature': signature }, body });
+    assert.equal((await post('forged')).status, 401);
+    const signature = createHmac('sha512', 'sk_test_example').update(body).digest('hex');
+    assert.equal((await post(signature)).status, 200);
   });
 
   test('unknown pages return 404', async () => {

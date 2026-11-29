@@ -1,9 +1,9 @@
 <%- include('../partials/head') %>
 <div class="page-header">
   <div>
-    <div class="breadcrumb"><a href="/student/complaints">Complaints</a> / New</div>
-    <h1>Report a complaint</h1>
-    <p>The hostel administrator handles complaints first. If yours is not resolved within <%= escalationDays %> day(s), it is escalated to the Dean of Student Affairs automatically.</p>
+    <div class="breadcrumb"><a href="/student/complaints">Complaint dashboard</a> / New</div>
+    <h1>Submit a complaint</h1>
+    <p>Your complaint goes to the Hostel Administrator. If it is not attended to within <%= escalationHours %> hours, it is sent automatically to the Dean of Student Affairs.</p>
   </div>
 </div>
 <form method="post" action="/student/complaints" class="card" novalidate>

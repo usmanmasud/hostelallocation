@@ -1,165 +1,181 @@
-# Smart Hostel Allocation Management System
+# Hostel Management System for Bayero University, Kano
 
-A web-based platform for students and hostel administrators that:
+*Using student preference-based matching for room allocation.*
 
-- **matches students to rooms and roommates by preference**, using a compatibility score;
-- **escalates unresolved complaints automatically** to the Dean of Student Affairs after a set time limit;
-- **tracks payment status** (Paid / Pending / Unpaid) for every student;
-- shows hostel administrators a **real-time occupancy dashboard**.
+A web-based platform with two actors, the **User** (the student) and the **Admin**. The Admin dashboard has one section for each admin role: the Hostel Administrator, the Dean of Student Affairs, and the System Administrator/Coordinator. The system:
 
-"Smart" here means the system makes decisions automatically by following clear rules. It does not use artificial intelligence or machine learning.
+- **allocates rooms and roommates automatically within 24 hours** of an application, grouped by level and matched on preferences using a compatibility score;
+- accepts applications **only while beds are free for the student's level**, and places every accepted applicant;
+- takes the **hostel fee online through Paystack** once a room is allocated, showing each attempt as Successful, Failed or Pending;
+- runs a **complaint dashboard** with feedback, a **reminder 24 hours before** the deadline, and **automatic escalation to the Dean** when a complaint is not attended to within 48 hours;
+- gives the Hostel Administrator a **real-time occupancy dashboard** and room-details management.
+
+Allocation follows clear rules; it does not use artificial intelligence or machine learning.
 
 ---
 
 ## Quick start
 
-Requirements: **Node.js 22.13 or newer** (the built-in `node:sqlite` module is used, so no database server or native build tools are needed).
+Requirements: **Node.js 22.13 or newer**. The app uses Node's built-in `node:sqlite` module, so no database server or native build tools are needed.
 
 ```bash
 npm install
 npm run seed      # optional: loads demonstration data
 npm start         # http://localhost:3000
+npm test          # 61 automated tests
 ```
 
 Demo accounts created by `npm run seed`:
 
 | Role | Email | Password |
 | --- | --- | --- |
-| System Administrator | `admin@hostel.local` | `Admin@1234` |
+| System Administrator/Coordinator | `admin@hostel.local` | `Admin@1234` |
 | Hostel Administrator | `hostel.admin@hostel.local` | `Admin@1234` |
+| Dean of Student Affairs | `dean@hostel.local` | `Admin@1234` |
 | Student (any of 32) | e.g. `abdullahi.musa@student.local` | `Student@1234` |
 
-The seed data includes two hostels, a completed matching run, four students still waiting for a room, and two complaints that are past the 3-day limit, so they are escalated as soon as the server starts. Run `npm run seed -- --reset` to start again from scratch.
+The seed data includes:
+- two hostels with rooms for 100–400 Level;
+- 27 allocated students, 3 who applied an hour ago and are still waiting, and 2 who have not applied;
+- Paystack records in all three statuses;
+- complaints at every stage. When the server starts, one complaint escalates to the Dean and another triggers the 24-hour reminder.
+
+Run `npm run seed -- --reset` to start again. A database created by an older version of this app is refused with a message asking you to do this.
 
 Without seed data, the first start creates a System Administrator from `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`. If no password is set, a random one is generated and printed once to the console.
 
-Other commands:
-
-```bash
-npm run dev       # restart automatically on file changes
-npm test          # run the automated test suite (40 tests)
-```
+**Online payment needs a Paystack key.** Set `PAYSTACK_SECRET_KEY` (a free `sk_test_…` key from the Paystack dashboard works with Paystack's test cards). Until it is set, the payment page says online payment is not available.
 
 ---
 
-## Users and what they can do
+## How the requirements are met
 
-| Role | Capabilities |
+| Requirement (Table 3.1) | Where |
 | --- | --- |
-| **Student** | Register, submit room preferences, view room, roommates and compatibility score (with a per-criterion breakdown), report and track complaints, view payment status, receive notifications. |
-| **Hostel Administrator** | Live occupancy dashboard, run the matching engine, view the allocation record and vacate beds, manage rooms, review and resolve complaints, update payment status, view all students. |
-| **System Administrator / Coordinator** | Manage user accounts (create staff, edit, activate/deactivate, reset passwords), configure the escalation time limit, the Dean's contact details, allocation mode, hostel fee, academic session and course list; view the escalation email log and trigger an escalation check. |
-| **Dean of Student Affairs** | Not a system user. Receives an email when a complaint is escalated. |
+| FR1 Register and log in | `/register`, `/login` — [src/routes/auth.js](src/routes/auth.js) |
+| FR2 Apply with preferences while rooms are available | `/student/apply` — `applyForAccommodation` in [src/services/hostelService.js](src/services/hostelService.js) |
+| FR3 Automatic allocation within 24 hours, by level then preferences | `runDueAllocations` in [src/services/allocationService.js](src/services/allocationService.js), run by [src/services/scheduler.js](src/services/scheduler.js) |
+| FR4 Applications close when a level is full; every accepted applicant is placed | `openPlaces` / `applicationState` in [src/services/hostelService.js](src/services/hostelService.js) |
+| FR5 View roommate, room and compatibility score | `/student/allocation` |
+| FR6, FR7 Pay through Paystack; see Successful / Failed / Pending and retry | `/student/payment` — [src/services/paymentService.js](src/services/paymentService.js), webhook in [src/routes/paystackWebhook.js](src/routes/paystackWebhook.js) |
+| FR8, FR9 Complaint dashboard and Feedback button | `/student/complaints`, `/student/complaints/:id` |
+| FR10 Review, mark seen, send feedback, update status | `/admin/complaints/:id` |
+| FR11 Reminder 24 hours before escalation | `runComplaintCheck` in [src/services/escalationService.js](src/services/escalationService.js) |
+| FR12 Escalate to the Dean's section after 48 hours without feedback, even if opened | same |
+| FR13 Dean views, confirms and updates escalated complaints | `/dean` — [src/routes/dean.js](src/routes/dean.js) |
+| FR14 Occupancy dashboard | `/admin` (refreshes every 15 seconds from `/admin/occupancy.json`) |
+| FR15 Notify the Hostel Administrator of new allocations | `notifyAboutRun` in [src/services/allocationService.js](src/services/allocationService.js) |
+| FR16 Create, edit and remove accounts, including the three admin roles | `/system/users` — [src/services/accountService.js](src/services/accountService.js) |
+| FR17 System settings, including the complaint time limit | `/system/settings` |
+| FR18 Student pages; an admin dashboard section per role | `requireRole` in [src/middleware/auth.js](src/middleware/auth.js) |
+| FR19 Add and update hostels, rooms, capacity and level, without allocating | `/admin/rooms` |
 
-Each role sees only its own area. Requests to another role's pages return *403 Access denied*.
+### Compatibility score (Table 3.3)
 
----
+Two applicants are compared on five criteria:
+1. course of study;
+2. sleep schedule;
+3. social habits;
+4. noise tolerance;
+5. study habits.
 
-## How the objectives are met
+The score is the percentage of criteria with the same answer. For example, 3 of 5 gives 60%. "Other preferences" is saved for the hostel office but is not scored. A student's own score is the average of their scores with each roommate.
 
-| Objective (Chapter 1) | Implementation |
-| --- | --- |
-| 1. Separate access for students and administrators | Role-based routes (`/student`, `/admin`, `/system`) guarded by `requireRole` — [src/middleware/auth.js](src/middleware/auth.js) |
-| 2. Preference-based room and roommate matching | [src/services/matching/compatibility.js](src/services/matching/compatibility.js), [src/services/matching/optimizer.js](src/services/matching/optimizer.js), [src/services/allocationService.js](src/services/allocationService.js) |
-| 3. Automatic complaint escalation | [src/services/escalationService.js](src/services/escalationService.js) (background job plus a manual trigger) |
-| 4. Payment status tracking | [src/repositories/payments.js](src/repositories/payments.js), admin `/admin/payments`, student `/student/payment` |
-| 5. Real-time occupancy dashboard | [src/services/dashboardService.js](src/services/dashboardService.js); `/admin` polls `/admin/occupancy.json` every 15 seconds |
+### Choosing the arrangement (Tables 3.4 and 3.5)
 
-### Compatibility score (section 3.3.5)
+For one level at a time, the engine chooses the arrangement with the **highest total compatibility**: the sum of the scores of every pair of roommates. The tests reproduce the worked example: arrangement 1 (A+B, C+D, total 110) is chosen.
 
-Two students are compared on six criteria: **course of study**, **sleep schedule**, **cleanliness level**, **noise tolerance**, **study habits** and **social style**. Every student answers the same questions. The score is the percentage of criteria on which both students gave the same answer. For example, 3 of 5 matching criteria gives 60%, as in Table 3.2.
+- Applicants are grouped by **gender and level**, and only rooms for that level in a hostel of that gender are used.
+- Partly filled rooms are filled before empty rooms are opened.
+- Small groups are solved exactly by exhaustive search. Larger groups use a greedy start improved by moves and swaps, which matches the exact optimum on every small test case and handles 400 students in well under a second.
 
-A student's own score is the average of their scores with each roommate. It is recalculated whenever someone joins or leaves the room.
+### Automatic allocation within 24 hours
 
-### Choosing the arrangement (Tables 3.3 and 3.4)
+A background job runs every `JOB_INTERVAL_MINUTES` (15 by default). A level is matched once its earliest waiting application is **`allocationDelayHours`** old (6 by default, at most 23). This lets students who apply around the same time be compared together while still meeting the 24-hour limit. The System Administrator can also run the checks immediately from the overview page.
 
-The engine does not pair students one at a time. For every student waiting for a room, it chooses the arrangement with the **highest total compatibility**, meaning the sum of the scores of every pair of roommates.
+### Complaint timeline
 
-1. Students are grouped by gender, because each hostel is reserved for one gender.
-2. The candidate rooms are every partly filled room (existing occupants stay where they are and get roommates first), plus just enough empty rooms to give everyone a bed.
-3. Small groups are solved **exactly** by exhaustive search. Interchangeable empty rooms are treated as one to avoid repeated work. Larger groups use a **greedy start improved by moves and swaps** until no change helps, repeated from several seeded orders, so results are reproducible. On random instances this matches the exhaustive optimum (see the tests), and it places 400 students in well under a second.
-4. Every student is placed while beds remain. A student with low scores everywhere still gets the best available room. If beds run out, the students who submitted preferences earliest are placed, and the administrator is told who is still waiting.
+1. **Submitted.** Status *Pending*; the complaint appears in the Hostel Administrator section.
+2. **Opened by the Hostel Administrator.** Status *Seen*, with SeenDate recorded. Opening alone does **not** count as attending to the complaint.
+3. **Attended to.** The administrator sends feedback, optionally marking the complaint *Resolved*. It will no longer escalate.
+4. **Reminder.** 24 hours before the deadline, an unattended complaint triggers one reminder to the Hostel Administrators (ReminderSent).
+5. **Escalation.** At the time limit (48 hours by default), it becomes *Escalated*, moves to the Dean's section, and the Dean and the student are notified. The Hostel Administrator can no longer change it.
+6. **Dean's confirmation.** The Dean confirms it (ConfirmedBy) and sets its status, without following up with the Hostel Administrator.
 
-Two allocation modes can be configured. In **Batch** mode (the default), the administrator runs matching for a whole group. In **Instant** mode, matching runs as soon as a student submits preferences, as in the sequence diagram in Figure 3.2. Preferences are locked once a room is allocated.
+The student follows every step through the **Feedback** button.
 
-### Complaint escalation
+### Paystack payments
 
-A complaint is *due* when it is unresolved (Pending or In progress), has not been escalated, and was submitted at least the configured number of days ago. A background job checks every `ESCALATION_CHECK_MINUTES`. System Administrators can also run the check on demand. When a complaint is escalated:
-
-- its status becomes **Escalated** and its escalation level rises to 1;
-- the Dean is emailed its full details (via SMTP when configured; otherwise the email is recorded in the outbox as *logged*);
-- the hostel administrators and the student are notified in the app.
-
-The update re-checks the complaint's state in the same SQL statement, so each complaint is escalated exactly once. Escalated complaints can still be resolved by the hostel administrator, and the escalation history is kept.
+1. **Pay.** The Pay button appears only after allocation. Clicking it saves a *Pending* attempt and asks Paystack for a checkout page; the secret key never leaves the server.
+2. **Return.** Paystack sends the student back to `/student/payment/callback`. The result is then **confirmed with Paystack's verify API**, never taken from the browser. A "success" is accepted only if the amount and currency match the hostel fee.
+3. **Webhook.** Paystack can also notify `/paystack/webhook`. The `x-paystack-signature` HMAC is checked, and the payment is then re-verified the same way.
+4. **Retry.** Failed and pending attempts stay visible. The student can check a pending one again or start a new attempt. Once a payment succeeds, no further attempts are allowed.
+5. **No admin step.** The Hostel Administrator never confirms payments, and card details are never seen or stored.
 
 ---
 
 ## Architecture
 
-The project follows the three-tier design in section 3.3.2:
+The system has three tiers (section 3.5.2):
 
 ```
 src/
   views/            Presentation layer: EJS templates (HTML), public/css, public/js
-  routes/           Request handling and input validation for each role
+  routes/           One router per actor/section: student, hostelAdmin, dean, systemAdmin,
+                    plus auth, account and the Paystack webhook
   services/         Application/logic layer
     matching/         compatibility score and arrangement optimiser (pure, no database)
-    allocationService.js, escalationService.js, hostelService.js,
-    accountService.js, dashboardService.js, notificationService.js
+    allocationService, escalationService, paymentService, hostelService,
+    accountService, dashboardService, notificationService, scheduler
   repositories/     Data layer: all SQL lives here
   db/               schema.sql, connection and transactions, seed script
   middleware/       authentication, CSRF, flash messages, sessions, errors
-  lib/              constants, validation, password hashing, view helpers
-test/               node:test suites (unit, service and end-to-end HTTP)
+test/               node:test suites (matching, allocation, escalation, payment, end-to-end HTTP)
 ```
 
-Stack: Node.js, Express 5, EJS (server-rendered HTML/CSS/JavaScript) and SQLite (relational).
+### Database (Table 3.6)
 
-### Database
-
-The schema is in [src/db/schema.sql](src/db/schema.sql) and is applied automatically on start-up.
-
-| Table | Purpose |
+| Table | Key fields |
 | --- | --- |
-| `users` | Login and role for every user |
-| `student_profiles` | Matric number, gender, course, level, phone |
-| `preferences` | Lifestyle answers used for matching |
-| `rooms` | Hostel name, room number, gender, capacity, current occupancy |
-| `allocations` | Student ↔ room with compatibility score; vacated rows are kept as history |
-| `complaints` | Category, description, status, escalation level and timestamps |
-| `payments` | Amount, status, reference and who last updated it |
-| `settings` | Escalation limit, Dean contact, fee, session, allocation mode, courses |
-| `notifications` | In-app notifications and the email outbox |
-| `sessions` | Sign-in sessions |
+| `users` | name, email, password hash, role (student / hostel_admin / dean / system_admin) |
+| `student_profiles` | matric number, gender, course, level |
+| `preferences` | sleep_schedule, social_habits, noise_tolerance, study_habits, other_preferences, **date_applied** |
+| `rooms` | hostel_name, room_number, gender, **level**, capacity, current_occupancy |
+| `allocations` | student, room, compatibility_score, allocated_at |
+| `complaints` | status, **seen_at**, **reminder_sent**, **feedback**, escalation_level, **confirmed_by**, confirmation |
+| `payments` | amount, **paystack_reference**, status, gateway_response, **payment_date** (one row per attempt) |
 
-The first seven tables are the ones in Table 3.1. Three changes go beyond that table: `gender` is stored on profiles and rooms so hostels stay single-gender, complaints gain an *In progress* status, and three supporting tables are added (settings, notifications, sessions).
+Supporting tables: `settings`, `notifications` (in-app) and `sessions`.
+
+**Difference from the report to note in Chapter Four:** gender is stored on students and rooms, and matching groups applicants by gender as well as level, because hostels are single-gender. The documents group by level only.
 
 ### Security
 
-- Passwords are hashed with scrypt and a per-user salt.
-- Sessions are stored in the database, with HTTP-only, SameSite cookies (also Secure in production). The session id is regenerated at sign-in.
-- Every form is protected by a CSRF token. Security headers and a Content Security Policy come from Helmet.
-- Failed sign-ins are throttled (5 attempts per 15 minutes for each IP address and email). A deactivated account is signed out on its next request.
-- All SQL uses bound parameters, and all output is HTML-escaped by EJS.
+- Passwords are hashed with scrypt.
+- Sessions are stored in the database and use HTTP-only, SameSite cookies (also Secure in production).
+- Every form has a CSRF token, and Helmet sets the security headers and Content Security Policy.
+- Repeated failed sign-ins are throttled, and every SQL query uses parameters.
+- The Paystack webhook is signature-checked, and every payment result is verified server-side.
 
 ---
 
 ## Configuration
 
-Copy `.env.example` to `.env` and adjust as needed:
+Copy `.env.example` to `.env`:
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP port |
-| `NODE_ENV` | `development` | Set `production` for secure cookies and caching |
+| `NODE_ENV` | `development` | `production` enables secure cookies and caching |
 | `SESSION_SECRET` | random (dev only) | **Required in production** |
 | `DATABASE_PATH` | `data/hostel.db` | SQLite file |
 | `APP_TIMEZONE` | `Africa/Lagos` | Time zone for displayed dates |
-| `ESCALATION_CHECK_MINUTES` | `15` | How often unresolved complaints are checked |
+| `JOB_INTERVAL_MINUTES` | `15` | How often allocation and complaint checks run |
+| `APP_URL` | from the request | Public address used for the Paystack return link |
+| `PAYSTACK_SECRET_KEY` | empty | Enables online payment |
 | `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` | `admin@hostel.local` / random | First System Administrator |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | empty | Email delivery to the Dean |
 
-Settings that change during a session (escalation days, Dean details, fee, allocation mode, courses) are edited in the app under **System settings**.
+The complaint time limit, allocation delay, hostel fee, academic session and course list are edited in the app under **System settings**.
 
 ---
 
@@ -167,22 +183,19 @@ Settings that change during a session (escalation days, Dean details, fee, alloc
 
 The repository includes a Render Blueprint ([render.yaml](render.yaml)).
 
-1. In the Render dashboard choose **New → Blueprint** and select this GitHub repository.
-2. When prompted, enter a strong `BOOTSTRAP_ADMIN_PASSWORD`. `SESSION_SECRET` is generated automatically.
-3. Click **Apply**. Render installs dependencies, starts the app and checks `/healthz`.
-4. Sign in at the `.onrender.com` URL as `admin@hostel.local` with the password from step 2. Then create a Hostel Administrator account and add rooms.
+1. In the Render dashboard, choose **New → Blueprint** and select this repository.
+2. Enter a strong `BOOTSTRAP_ADMIN_PASSWORD` and your `PAYSTACK_SECRET_KEY`. `SESSION_SECRET` is generated for you.
+3. In the Paystack dashboard, set the webhook URL to `https://<your-service>.onrender.com/paystack/webhook`.
+4. Sign in as `admin@hostel.local`. Create the Hostel Administrator and Dean accounts. The Hostel Administrator then adds hostels and rooms.
 
-**Data persistence:** the free plan has no persistent disk, so the SQLite database is reset on every deploy and restart. Free services also restart after about 15 minutes without traffic. This is fine for a demonstration. To keep data, switch to a paid plan and enable the disk block that is commented out in `render.yaml` (mounted at `/var/data`, with `DATABASE_PATH=/var/data/hostel.db`).
+**Data persistence:** the free plan has no persistent disk, so the database is reset on every deploy and restart (free services also restart after about 15 idle minutes). To keep data, use a paid plan and enable the commented disk block in `render.yaml`.
 
-Do not run `npm run seed` on a public deployment. Its demo passwords are listed in this README.
+Do not run `npm run seed` on a public deployment, because its demo passwords are published here.
 
 ---
 
-## Scope and limitations
+## Scope and limitations (section 1.4)
 
-These follow section 1.4 of the report:
-
-- The payment feature records and displays status only. It does not process payments or connect to a payment gateway.
-- Matching depends on the answers students give, so it cannot guarantee that roommates will get along.
+- Matching depends on the answers students give, so it cannot guarantee that roommates will get along. There is no separate step for reviewing or changing matches.
+- The system shows only the payment status returned by Paystack and never stores card details.
 - There is no visitor tracking, biometric access or separate mobile app. The site is responsive and works on phones.
-- The login throttle is held in memory, which suits the intended single-server deployment.

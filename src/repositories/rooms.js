@@ -1,13 +1,14 @@
-import { statement } from '../db/connection.js';
+import { nullable, statement } from '../db/connection.js';
 import { nowIso } from '../lib/time.js';
 
-export function list({ hostel, gender } = {}) {
+export function list({ hostel, gender, level } = {}) {
   return statement(
     `SELECT * FROM rooms
       WHERE (:hostel IS NULL OR hostel_name = :hostel)
         AND (:gender IS NULL OR gender = :gender)
+        AND (:level IS NULL OR level = :level)
       ORDER BY hostel_name, room_number`,
-  ).all({ hostel: hostel || null, gender: gender || null });
+  ).all({ hostel: nullable(hostel), gender: nullable(gender), level: level ? Number(level) : null });
 }
 
 export function findById(id) {
@@ -27,24 +28,30 @@ export function hostelGender(hostelName) {
   return statement('SELECT gender FROM rooms WHERE hostel_name = ? LIMIT 1').get(hostelName)?.gender;
 }
 
-/** Rooms with at least one free bed for a gender; partially filled rooms first. */
-export function listWithSpace(gender) {
+/** Rooms with at least one free bed for a gender and level; partially filled rooms first. */
+export function listWithSpace(gender, level) {
   return statement(
     `SELECT * FROM rooms
-      WHERE gender = ? AND current_occupancy < capacity
+      WHERE gender = ? AND level = ? AND current_occupancy < capacity
       ORDER BY current_occupancy = 0, hostel_name, room_number`,
-  ).all(gender);
+  ).all(gender, level);
 }
 
-export function create({ hostelName, roomNumber, gender, capacity }) {
+export function freeBeds(gender, level) {
+  return statement(
+    `SELECT COALESCE(SUM(capacity - current_occupancy), 0) AS beds FROM rooms WHERE gender = ? AND level = ?`,
+  ).get(gender, level).beds;
+}
+
+export function create({ hostelName, roomNumber, gender, level, capacity }) {
   const result = statement(
-    `INSERT INTO rooms (hostel_name, room_number, gender, capacity, created_at) VALUES (?, ?, ?, ?, ?)`,
-  ).run(hostelName, roomNumber, gender, capacity, nowIso());
+    `INSERT INTO rooms (hostel_name, room_number, gender, level, capacity, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+  ).run(hostelName, roomNumber, gender, level, capacity, nowIso());
   return Number(result.lastInsertRowid);
 }
 
-export function updateCapacity(id, capacity) {
-  statement('UPDATE rooms SET capacity = ? WHERE id = ?').run(capacity, id);
+export function update(id, { capacity, level }) {
+  statement('UPDATE rooms SET capacity = ?, level = ? WHERE id = ?').run(capacity, level, id);
 }
 
 export function remove(id) {
@@ -65,8 +72,7 @@ export function occupancyTotals() {
             COALESCE(SUM(capacity), 0) AS beds,
             COALESCE(SUM(current_occupancy), 0) AS occupied_beds,
             COALESCE(SUM(current_occupancy >= capacity), 0) AS full_rooms,
-            COALESCE(SUM(current_occupancy = 0), 0) AS empty_rooms,
-            COALESCE(SUM(current_occupancy > 0 AND current_occupancy < capacity), 0) AS partial_rooms
+            COALESCE(SUM(current_occupancy = 0), 0) AS empty_rooms
        FROM rooms`,
   ).get();
 }
@@ -81,5 +87,14 @@ export function occupancyByHostel() {
        FROM rooms
       GROUP BY hostel_name, gender
       ORDER BY hostel_name`,
+  ).all();
+}
+
+export function occupancyByLevel() {
+  return statement(
+    `SELECT level, gender, SUM(capacity) AS beds, SUM(current_occupancy) AS occupied_beds
+       FROM rooms
+      GROUP BY level, gender
+      ORDER BY level, gender`,
   ).all();
 }

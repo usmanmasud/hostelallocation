@@ -1,0 +1,62 @@
+<%- include('../partials/head') %>
+<% const locked = state.status === 'allocated' || state.status === 'closed'; %>
+<div class="page-header">
+  <div>
+    <h1>Hostel application</h1>
+    <p>Apply for accommodation and tell us your preferences. Every applicant answers the same questions, so any two students can be compared fairly.</p>
+  </div>
+</div>
+
+<% if (state.status === 'allocated') { %>
+  <div class="alert info">You have been allocated a room, so your application can no longer be changed. <a href="/student/allocation">View your allocation →</a></div>
+<% } else if (state.status === 'closed') { %>
+  <div class="alert warning">Applications for <%= student.level %> Level are closed because all rooms for your level are occupied.</div>
+<% } else if (state.status === 'waiting') { %>
+  <div class="alert info">Your application was received on <%= formatDateTime(state.application.date_applied) %>. You can update your preferences until a room is allocated, which happens automatically within 24 hours of applying.</div>
+<% } else { %>
+  <div class="alert success">Rooms are available for <%= student.level %> Level. After you apply, a room and roommate are allocated automatically within 24 hours.</div>
+<% } %>
+
+<% if (state.status !== 'closed') { %>
+<form method="post" action="/student/apply" class="card" novalidate>
+  <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+  <div class="question">
+    <dl class="details">
+      <dt>Course of study</dt><dd><%= student.course %></dd>
+      <dt>Level</dt><dd><%= student.level %> Level</dd>
+    </dl>
+    <p class="hint muted small" style="margin:.5rem 0 0">Taken from your profile. Your level decides which rooms you can be placed in, and your course is one of the compatibility criteria.</p>
+  </div>
+
+  <% for (const q of questions) { %>
+    <fieldset class="question field <%= errors[q.key] ? 'invalid' : '' %>">
+      <legend><%= q.question %></legend>
+      <div class="choice-group">
+        <% for (const option of q.options) { %>
+          <label class="choice">
+            <input type="radio" name="<%= q.key %>" value="<%= option.value %>" <%= values[q.key] === option.value ? 'checked' : '' %> <%= locked ? 'disabled' : '' %> required>
+            <span><%= option.label %></span>
+          </label>
+        <% } %>
+      </div>
+      <%- include('../partials/field-error', { name: q.key }) %>
+    </fieldset>
+  <% } %>
+
+  <div class="question field <%= errors.otherPreferences ? 'invalid' : '' %>">
+    <label for="otherPreferences">Other preferences <span class="muted">(optional)</span></label>
+    <textarea id="otherPreferences" name="otherPreferences" maxlength="500" <%= locked ? 'disabled' : '' %>><%= values.otherPreferences || '' %></textarea>
+    <span class="hint">Anything else the hostel office should know, for example health considerations. This is not part of the compatibility score.</span>
+    <%- include('../partials/field-error', { name: 'otherPreferences' }) %>
+  </div>
+
+  <% if (!locked) { %>
+    <div class="form-actions">
+      <a class="btn secondary" href="/student">Cancel</a>
+      <button type="submit" class="btn"><%= state.status === 'waiting' ? 'Update preferences' : 'Apply for accommodation' %></button>
+    </div>
+  <% } %>
+</form>
+<% } %>
+<%- include('../partials/foot') %>

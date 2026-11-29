@@ -20,14 +20,10 @@ const RELATIVE_UNITS = [
 
 const BADGE_TONES = {
   pending: 'warning',
-  in_progress: 'info',
+  seen: 'info',
   escalated: 'danger',
   resolved: 'success',
-  paid: 'success',
-  unpaid: 'danger',
-  sent: 'success',
-  logged: 'info',
-  queued: 'warning',
+  successful: 'success',
   failed: 'danger',
 };
 
@@ -54,7 +50,17 @@ export const viewHelpers = {
 
   /** How long ago `iso` was, as a plain duration such as "3 days, 4 hours". */
   durationSince(iso) {
-    const hours = Math.floor((Date.now() - new Date(iso).getTime()) / 3_600_000);
+    return viewHelpers.duration(Date.now() - new Date(iso).getTime());
+  },
+
+  /** How long until `iso`, or null when it has passed. */
+  durationUntil(iso) {
+    const ms = new Date(iso).getTime() - Date.now();
+    return ms > 0 ? viewHelpers.duration(ms) : null;
+  },
+
+  duration(ms) {
+    const hours = Math.floor(ms / 3_600_000);
     if (hours < 1) return 'less than an hour';
     const days = Math.floor(hours / 24);
     const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

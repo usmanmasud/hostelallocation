@@ -1,0 +1,51 @@
+<%- include('../partials/head') %>
+<div class="page-header">
+  <div>
+    <div class="breadcrumb"><a href="/dean">Escalated complaints</a> / #<%= complaint.id %></div>
+    <h1><%= complaint.title %></h1>
+    <p><%= labelFor(COMPLAINT_CATEGORIES, complaint.category) %> · from <%= complaint.student_name %> (<%= complaint.matric_number %>, <%= complaint.student_email %>) · <%= complaint.hostel_name ? `${complaint.hostel_name}, Room ${complaint.room_number}` : 'No room recorded' %></p>
+  </div>
+  <span class="badge <%= badgeTone(complaint.status) %>" style="font-size:.9rem"><%= labelFor(COMPLAINT_STATUSES, complaint.status) %></span>
+</div>
+
+<div class="grid grid-2">
+  <div class="stack">
+    <section class="card">
+      <h2>Complaint</h2>
+      <p style="white-space:pre-line"><%= complaint.description %></p>
+    </section>
+    <section class="card">
+      <h2>Progress</h2>
+      <%- include('../partials/complaint-progress', { deadline: complaint.escalated_at }) %>
+    </section>
+  </div>
+
+  <section class="card">
+    <h2><%= complaint.confirmed_at ? 'Update confirmation' : 'Confirm complaint' %></h2>
+    <p class="muted small">No follow-up with the Hostel Administrator is needed; your confirmation is shown to the student directly.</p>
+    <form method="post" action="/dean/complaints/<%= complaint.id %>" novalidate>
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <div class="stack">
+        <div class="field <%= errors.confirmation ? 'invalid' : '' %>">
+          <label for="confirmation">Confirmation to the student</label>
+          <textarea id="confirmation" name="confirmation" maxlength="1000" required placeholder="Confirm the complaint and explain what will happen."><%= values.confirmation || '' %></textarea>
+          <%- include('../partials/field-error', { name: 'confirmation' }) %>
+        </div>
+        <fieldset class="field <%= errors.status ? 'invalid' : '' %>">
+          <legend>Status</legend>
+          <div class="choice-group" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+            <% for (const s of statuses) { %>
+              <label class="choice">
+                <input type="radio" name="status" value="<%= s.value %>" <%= values.status === s.value ? 'checked' : '' %>>
+                <span><%= s.value === 'escalated' ? 'Confirmed, still in progress' : s.label %></span>
+              </label>
+            <% } %>
+          </div>
+          <%- include('../partials/field-error', { name: 'status' }) %>
+        </fieldset>
+      </div>
+      <div class="form-actions"><button type="submit" class="btn">Save confirmation</button></div>
+    </form>
+  </section>
+</div>
+<%- include('../partials/foot') %>

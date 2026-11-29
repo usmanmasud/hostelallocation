@@ -21,13 +21,15 @@ const DEFAULT_COURSES = [
 
 /** Every configurable setting, its default and how its stored text is turned into a value. */
 const DEFINITIONS = {
-  escalationDays: { key: 'escalation_days', default: '3', parse: Number },
-  deanName: { key: 'dean_name', default: 'Dean of Student Affairs', parse: String },
-  deanEmail: { key: 'dean_email', default: 'dean.studentaffairs@school.edu', parse: String },
+  /** Hours a complaint may go unattended before it is escalated to the Dean (FR12, FR17). */
+  escalationHours: { key: 'escalation_hours', default: '48', parse: Number },
+  /**
+   * Hours applications are collected before a level is matched, so several applicants can
+   * be compared together. Kept below 24 so every application is allocated within 24 hours (FR3).
+   */
+  allocationDelayHours: { key: 'allocation_delay_hours', default: '6', parse: Number },
   hostelFee: { key: 'hostel_fee', default: '45000', parse: Number },
-  currency: { key: 'currency', default: 'NGN', parse: String },
   academicSession: { key: 'academic_session', default: '2026/2027', parse: String },
-  allocationMode: { key: 'allocation_mode', default: 'batch', parse: String },
   courses: {
     key: 'courses',
     default: DEFAULT_COURSES.join('\n'),

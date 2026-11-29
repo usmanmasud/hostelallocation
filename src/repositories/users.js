@@ -64,3 +64,8 @@ export function setPasswordHash(id, passwordHash) {
 export function recordLogin(id) {
   statement('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), id);
 }
+
+/** Deletes the user; profile, application, allocation, complaints and payments cascade. */
+export function remove(id) {
+  statement('DELETE FROM users WHERE id = ?').run(id);
+}

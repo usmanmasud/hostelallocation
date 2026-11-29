@@ -5,29 +5,30 @@ export function findByStudentId(studentId) {
   return statement('SELECT * FROM preferences WHERE student_id = ?').get(studentId);
 }
 
-export function upsert(studentId, answers) {
-  const now = nowIso();
+/**
+ * Saves a student's application. The first save records DateApplied; later edits (allowed
+ * until a room is allocated) update the answers but keep the original application date.
+ */
+export function upsert(studentId, answers, appliedAt = nowIso()) {
   statement(
-    `INSERT INTO preferences (student_id, sleep_schedule, cleanliness, noise_tolerance, study_habits,
-                              social_style, other_notes, submitted_at, updated_at)
-     VALUES (:studentId, :sleepSchedule, :cleanliness, :noiseTolerance, :studyHabits,
-             :socialStyle, :otherNotes, :now, :now)
+    `INSERT INTO preferences (student_id, sleep_schedule, social_habits, noise_tolerance, study_habits,
+                              other_preferences, date_applied, updated_at)
+     VALUES (:studentId, :sleepSchedule, :socialHabits, :noiseTolerance, :studyHabits,
+             :otherPreferences, :appliedAt, :appliedAt)
      ON CONFLICT (student_id) DO UPDATE SET
        sleep_schedule = excluded.sleep_schedule,
-       cleanliness = excluded.cleanliness,
+       social_habits = excluded.social_habits,
        noise_tolerance = excluded.noise_tolerance,
        study_habits = excluded.study_habits,
-       social_style = excluded.social_style,
-       other_notes = excluded.other_notes,
+       other_preferences = excluded.other_preferences,
        updated_at = excluded.updated_at`,
   ).run({
     studentId,
     sleepSchedule: answers.sleepSchedule,
-    cleanliness: answers.cleanliness,
+    socialHabits: answers.socialHabits,
     noiseTolerance: answers.noiseTolerance,
     studyHabits: answers.studyHabits,
-    socialStyle: answers.socialStyle,
-    otherNotes: nullable(answers.otherNotes),
-    now,
+    otherPreferences: nullable(answers.otherPreferences),
+    appliedAt,
   });
 }

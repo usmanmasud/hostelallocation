@@ -64,6 +64,14 @@
           <button type="submit" class="btn secondary">Reset password</button>
         </form>
       </section>
+      <section class="card">
+        <h2>Remove account</h2>
+        <p class="muted small">Permanently deletes this account<%= student ? ', the application, allocation, complaints and payment records, and frees the bed' : '' %>. This cannot be undone.</p>
+        <form method="post" action="/system/users/<%= user.id %>/delete" data-confirm="Permanently remove <%= user.name %>'s account? This cannot be undone.">
+          <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+          <button type="submit" class="btn danger">Remove account</button>
+        </form>
+      </section>
     <% } %>
   </div>
 </div>

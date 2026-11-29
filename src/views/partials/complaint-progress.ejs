@@ -1,0 +1,26 @@
+<%# Expects: complaint, escalationHours, deadline. %>
+<ul class="timeline">
+  <li><span class="dot done"></span><div><strong>Submitted</strong><div class="muted small"><%= formatDateTime(complaint.submitted_at) %></div></div></li>
+  <li>
+    <span class="dot <%= complaint.seen_at ? 'done' : '' %>"></span>
+    <div><strong><%= complaint.seen_at ? 'Seen by the Hostel Administrator' : 'Not yet seen' %></strong>
+      <% if (complaint.seen_at) { %><div class="muted small"><%= formatDateTime(complaint.seen_at) %></div><% } %></div>
+  </li>
+  <% if (complaint.feedback) { %>
+    <li><span class="dot done"></span><div><strong>Feedback from the Hostel Administrator</strong><div class="muted small"><%= formatDateTime(complaint.feedback_at) %></div>
+      <p class="feedback"><%= complaint.feedback %></p></div></li>
+  <% } %>
+  <% if (complaint.escalated_at) { %>
+    <li><span class="dot danger"></span><div><strong>Escalated to the Dean of Student Affairs</strong><div class="muted small"><%= formatDateTime(complaint.escalated_at) %> · not attended to within <%= escalationHours %> hours</div></div></li>
+  <% } %>
+  <% if (complaint.confirmed_at) { %>
+    <li><span class="dot done"></span><div><strong>Confirmed by the Dean<%= complaint.confirmed_by_name ? ` (${complaint.confirmed_by_name})` : '' %></strong><div class="muted small"><%= formatDateTime(complaint.confirmed_at) %></div>
+      <p class="feedback"><%= complaint.confirmation %></p></div></li>
+  <% } %>
+  <% if (complaint.resolved_at) { %>
+    <li><span class="dot done"></span><div><strong>Resolved</strong><div class="muted small"><%= formatDateTime(complaint.resolved_at) %></div></div></li>
+  <% } else if (!complaint.feedback && !complaint.escalated_at) { %>
+    <li><span class="dot"></span><div><strong>Awaiting feedback</strong>
+      <div class="muted small"><%= durationUntil(deadline) ? `Escalates to the Dean in ${durationUntil(deadline)} if not attended to` : 'Due for escalation at the next check' %></div></div></li>
+  <% } %>
+</ul>

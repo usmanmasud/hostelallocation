@@ -3,6 +3,9 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { config } from '../config.js';
 
+/** Bump when schema.sql changes in a way an existing database cannot pick up. */
+const SCHEMA_VERSION = 2;
+
 let database = null;
 let transactionDepth = 0;
 
@@ -12,7 +15,18 @@ function open(filePath) {
   db.exec('PRAGMA foreign_keys = ON;');
   db.exec('PRAGMA busy_timeout = 5000;');
   if (filePath !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
+
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const hasTables = db.prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'`).get();
+  if (hasTables && version !== SCHEMA_VERSION) {
+    db.close();
+    throw new Error(
+      `The database at ${filePath} uses an older schema (version ${version}). ` +
+        'Delete it or run `npm run seed -- --reset` to recreate it.',
+    );
+  }
   db.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
+  db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   return db;
 }
 

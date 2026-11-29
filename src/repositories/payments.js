@@ -1,55 +1,46 @@
 import { nullable, statement } from '../db/connection.js';
 import { nowIso } from '../lib/time.js';
 
-export function createForStudent(studentId, amount) {
+/** Records a new Paystack attempt as pending until Paystack reports the result. */
+export function createAttempt({ studentId, amount, reference }) {
+  const now = nowIso();
   statement(
-    `INSERT INTO payments (student_id, amount, status, updated_at) VALUES (?, ?, 'unpaid', ?)
-     ON CONFLICT (student_id) DO NOTHING`,
-  ).run(studentId, amount, nowIso());
+    `INSERT INTO payments (student_id, amount, paystack_reference, status, created_at, updated_at)
+     VALUES (?, ?, ?, 'pending', ?, ?)`,
+  ).run(studentId, amount, reference, now, now);
 }
 
-export function findByStudent(studentId) {
-  return statement(
-    `SELECT p.*, u.name AS updated_by_name
-       FROM payments p
-       LEFT JOIN users u ON u.id = p.updated_by
-      WHERE p.student_id = ?`,
-  ).get(studentId);
+export function findByReference(reference) {
+  return statement('SELECT * FROM payments WHERE paystack_reference = ?').get(reference);
 }
 
-export function list({ status, search } = {}) {
-  const pattern = search ? `%${search}%` : null;
-  return statement(
-    `SELECT p.*, s.matric_number, s.course, s.level, su.name AS student_name, uu.name AS updated_by_name,
-            r.hostel_name, r.room_number
-       FROM payments p
-       JOIN student_profiles s ON s.id = p.student_id
-       JOIN users su ON su.id = s.user_id
-       LEFT JOIN users uu ON uu.id = p.updated_by
-       LEFT JOIN allocations a ON a.student_id = s.id AND a.vacated_at IS NULL
-       LEFT JOIN rooms r ON r.id = a.room_id
-      WHERE (:status IS NULL OR p.status = :status)
-        AND (:pattern IS NULL OR su.name LIKE :pattern OR s.matric_number LIKE :pattern)
-      ORDER BY su.name`,
-  ).all({ status: nullable(status), pattern });
+export function listByStudent(studentId) {
+  return statement('SELECT * FROM payments WHERE student_id = ? ORDER BY created_at DESC, id DESC').all(studentId);
 }
 
-export function update(studentId, { amount, status, reference, note, updatedBy }) {
+export function findSuccessful(studentId) {
+  return statement(`SELECT * FROM payments WHERE student_id = ? AND status = 'successful' ORDER BY id LIMIT 1`).get(studentId);
+}
+
+/**
+ * Saves the result Paystack reported for an attempt. A successful attempt is final, so it
+ * is never downgraded by a late or repeated report.
+ */
+export function recordResult(reference, { status, gatewayResponse, paidAt }) {
   statement(
-    `UPDATE payments SET amount = ?, status = ?, reference = ?, note = ?, updated_by = ?, updated_at = ?
-      WHERE student_id = ?`,
-  ).run(amount, status, nullable(reference), nullable(note), updatedBy, nowIso(), studentId);
+    `UPDATE payments
+        SET status = :status, gateway_response = :gatewayResponse, updated_at = :now,
+            payment_date = CASE WHEN :status = 'successful' THEN COALESCE(:paidAt, :now) ELSE payment_date END
+      WHERE paystack_reference = :reference AND status <> 'successful'`,
+  ).run({ reference, status, gatewayResponse: nullable(gatewayResponse), paidAt: nullable(paidAt), now: nowIso() });
 }
 
-export function summary() {
-  const rows = statement(
-    'SELECT status, COUNT(*) AS count, COALESCE(SUM(amount), 0) AS amount FROM payments GROUP BY status',
-  ).all();
-  const result = {
-    paid: { count: 0, amount: 0 },
-    pending: { count: 0, amount: 0 },
-    unpaid: { count: 0, amount: 0 },
-  };
-  for (const row of rows) result[row.status] = { count: row.count, amount: row.amount };
-  return result;
+/** How many allocated students there are and how many of them have paid. */
+export function allocatedSummary() {
+  return statement(
+    `SELECT COUNT(*) AS allocated,
+            SUM(EXISTS (SELECT 1 FROM payments p WHERE p.student_id = a.student_id AND p.status = 'successful')) AS paid
+       FROM allocations a
+      WHERE a.vacated_at IS NULL`,
+  ).get();
 }

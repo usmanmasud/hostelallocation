@@ -2,7 +2,7 @@
 <div class="page-header">
   <div>
     <h1>My allocation</h1>
-    <p>Your room, your roommates and how well your preferences match.</p>
+    <p>Your room, your roommate and how well your preferences match.</p>
   </div>
 </div>
 
@@ -10,11 +10,13 @@
   <section class="card">
     <div class="empty">
       <h3>You have not been allocated a room yet</h3>
-      <% if (hasPreferences) { %>
-        <p>Your preferences have been received. You will be notified as soon as you are matched to a room.</p>
+      <% if (application.status === 'waiting') { %>
+        <p>Your application has been received. A room and roommate will be allocated automatically within 24 hours of applying, and you will be notified.</p>
+      <% } else if (application.status === 'closed') { %>
+        <p>Applications for your level are closed because all rooms for your level are occupied.</p>
       <% } else { %>
-        <p>Fill in your room preferences first so the system can find compatible roommates for you.</p>
-        <a class="btn" href="/student/preferences">Fill in preferences</a>
+        <p>Apply for hostel accommodation first so the system can find a compatible roommate for you.</p>
+        <a class="btn" href="/student/apply">Apply for accommodation</a>
       <% } %>
     </div>
   </section>
@@ -27,7 +29,7 @@
       <div>
         <h2><%= a.hostel_name %> — Room <%= a.room_number %></h2>
         <dl class="details">
-          <dt>Room size</dt><dd><%= a.capacity %>-person room · <%= a.current_occupancy %> occupant(s)</dd>
+          <dt>Room</dt><dd><%= a.level %> Level · <%= a.capacity %>-person room · <%= a.current_occupancy %> occupant(s)</dd>
           <dt>Allocated</dt><dd><%= formatDateTime(a.allocated_at) %></dd>
           <dt>Your score</dt>
           <dd><%= a.compatibility_score == null ? 'No roommates yet' : score(a.compatibility_score) + ' average compatibility with your roommates' %></dd>
@@ -35,6 +37,10 @@
       </div>
     </div>
   </section>
+
+  <% if (!paid) { %>
+    <div class="alert info" style="margin-top:1.25rem">Your room has been allocated. <a href="/student/payment">Pay your hostel fee online →</a></div>
+  <% } %>
 
   <section class="card">
     <h2>Roommates</h2>
@@ -67,7 +73,7 @@
         </ul>
       </article>
     <% } %>
-    <p class="muted small" style="margin-top:1rem">The compatibility score is the percentage of criteria on which you and a roommate gave the same answer. Rooms are arranged to give the best overall result for all students, so every student is placed even when the best available match is not a strong one.</p>
+    <p class="muted small" style="margin-top:1rem">The compatibility score is the percentage of criteria on which you and a roommate gave the same answer. Rooms are arranged to give the best overall result for all applicants of your level, so every accepted applicant is placed even when the best available match is not a strong one.</p>
   </section>
 <% } %>
 <%- include('../partials/foot') %>

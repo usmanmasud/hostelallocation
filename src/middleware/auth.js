@@ -7,6 +7,7 @@ import * as users from '../repositories/users.js';
 export const HOME_BY_ROLE = Object.freeze({
   [ROLES.STUDENT]: '/student',
   [ROLES.HOSTEL_ADMIN]: '/admin',
+  [ROLES.DEAN]: '/dean',
   [ROLES.SYSTEM_ADMIN]: '/system',
 });
 

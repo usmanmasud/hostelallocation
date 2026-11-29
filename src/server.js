@@ -2,7 +2,7 @@ import { createApp } from './app.js';
 import { config } from './config.js';
 import { closeDb, getDb } from './db/connection.js';
 import { ensureBootstrapAdmin } from './services/accountService.js';
-import { startEscalationScheduler } from './services/escalationService.js';
+import { startScheduler } from './services/scheduler.js';
 
 getDb();
 
@@ -15,18 +15,18 @@ if (admin) {
 }
 
 const app = createApp();
-const stopEscalation = startEscalationScheduler(config.escalationCheckMinutes);
+const stopJobs = startScheduler(config.jobIntervalMinutes);
 const pruneSessions = setInterval(() => app.locals.sessionStore.pruneExpired(), 60 * 60 * 1000);
 pruneSessions.unref();
 
 const server = app.listen(config.port, () => {
-  console.log(`Smart Hostel Allocation Management System running at http://localhost:${config.port}`);
-  console.log(`Complaint escalation check runs every ${config.escalationCheckMinutes} minute(s).`);
+  console.log(`Hostel Management System (BUK) running at http://localhost:${config.port}`);
+  console.log(`Automatic allocation and complaint checks run every ${config.jobIntervalMinutes} minute(s).`);
 });
 
 function shutdown(signal) {
   console.log(`\n${signal} received, shutting down…`);
-  stopEscalation();
+  stopJobs();
   server.close(() => {
     closeDb();
     process.exit(0);

@@ -1,14 +1,19 @@
 export const ROLES = Object.freeze({
   STUDENT: 'student',
   HOSTEL_ADMIN: 'hostel_admin',
+  DEAN: 'dean',
   SYSTEM_ADMIN: 'system_admin',
 });
 
 export const ROLE_LABELS = Object.freeze({
   student: 'Student',
   hostel_admin: 'Hostel Administrator',
-  system_admin: 'System Administrator',
+  dean: 'Dean of Student Affairs',
+  system_admin: 'System Administrator/Coordinator',
 });
+
+/** The three roles that make up the Admin actor; each has its own dashboard section. */
+export const ADMIN_ROLES = Object.freeze([ROLES.HOSTEL_ADMIN, ROLES.DEAN, ROLES.SYSTEM_ADMIN]);
 
 export const GENDERS = Object.freeze([
   { value: 'male', label: 'Male' },
@@ -18,7 +23,7 @@ export const GENDERS = Object.freeze([
 export const LEVELS = Object.freeze([100, 200, 300, 400, 500]);
 
 /**
- * Lifestyle questions asked of every student (section 3.3.1). Each question is a
+ * Lifestyle questions on the application form (section 3.5.1). Each question is a
  * compatibility criterion; course of study is the remaining criterion and comes
  * from the student profile.
  */
@@ -35,14 +40,14 @@ export const PREFERENCE_QUESTIONS = Object.freeze([
     ],
   },
   {
-    key: 'cleanliness',
-    column: 'cleanliness',
-    label: 'Cleanliness level',
-    question: 'How tidy do you keep your living space?',
+    key: 'socialHabits',
+    column: 'social_habits',
+    label: 'Social habits',
+    question: 'How do you like to spend time in your room?',
     options: [
-      { value: 'very_tidy', label: 'Very tidy' },
-      { value: 'moderately_tidy', label: 'Moderately tidy' },
-      { value: 'relaxed', label: 'Relaxed about tidiness' },
+      { value: 'privacy', label: 'Prefers privacy' },
+      { value: 'balanced', label: 'A bit of both' },
+      { value: 'company', label: 'Enjoys company' },
     ],
   },
   {
@@ -67,17 +72,6 @@ export const PREFERENCE_QUESTIONS = Object.freeze([
       { value: 'mixed', label: 'A mix of both' },
     ],
   },
-  {
-    key: 'socialStyle',
-    column: 'social_style',
-    label: 'Social style',
-    question: 'How would you describe yourself socially?',
-    options: [
-      { value: 'reserved', label: 'Reserved — prefer few visitors' },
-      { value: 'balanced', label: 'Balanced' },
-      { value: 'outgoing', label: 'Outgoing — enjoy having visitors' },
-    ],
-  },
 ]);
 
 export const COMPLAINT_CATEGORIES = Object.freeze([
@@ -91,24 +85,22 @@ export const COMPLAINT_CATEGORIES = Object.freeze([
 
 export const COMPLAINT_STATUSES = Object.freeze([
   { value: 'pending', label: 'Pending' },
-  { value: 'in_progress', label: 'In progress' },
+  { value: 'seen', label: 'Seen' },
   { value: 'escalated', label: 'Escalated' },
   { value: 'resolved', label: 'Resolved' },
 ]);
 
-/** Statuses that count as "unresolved" for the escalation rule. */
-export const OPEN_COMPLAINT_STATUSES = Object.freeze(['pending', 'in_progress', 'escalated']);
-
 export const PAYMENT_STATUSES = Object.freeze([
-  { value: 'paid', label: 'Paid' },
+  { value: 'successful', label: 'Successful' },
   { value: 'pending', label: 'Pending' },
-  { value: 'unpaid', label: 'Unpaid' },
+  { value: 'failed', label: 'Failed' },
 ]);
 
-export const ALLOCATION_MODES = Object.freeze([
-  { value: 'batch', label: 'Batch — hostel administrator runs matching for all waiting students' },
-  { value: 'instant', label: 'Instant — match each student as soon as preferences are submitted' },
-]);
+/** Hours before the escalation deadline at which the Hostel Administrator is reminded. */
+export const REMINDER_HOURS_BEFORE_ESCALATION = 24;
+
+/** Applications must be allocated within this many hours (FR3). */
+export const ALLOCATION_DEADLINE_HOURS = 24;
 
 export function labelFor(list, value) {
   return list.find((item) => item.value === value)?.label ?? value;

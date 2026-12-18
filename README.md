@@ -16,14 +16,19 @@ Allocation follows clear rules; it does not use artificial intelligence or machi
 
 ## Quick start
 
-Requirements: **Node.js 22.13 or newer**. The app uses Node's built-in `node:sqlite` module, so no database server or native build tools are needed.
+Requirements: **Node.js 22.13 or newer** and a **PostgreSQL** database (version 13 or newer). Data is stored in PostgreSQL, so it is kept across restarts and deploys.
 
 ```bash
 npm install
-npm run seed      # optional: loads demonstration data
-npm start         # http://localhost:3000
-npm test          # 61 automated tests
+cp .env.example .env   # then set DATABASE_URL to your PostgreSQL database
+npm run seed           # optional: loads demonstration data
+npm start              # http://localhost:3000
+npm test               # 61 automated tests (need TEST_DATABASE_URL or DATABASE_URL)
 ```
+
+The tables are created automatically on first start; existing data is never touched. For a local database you can use Docker: `docker run -d -p 5432:5432 -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=hostel postgres:17`, then `DATABASE_URL=postgres://postgres:postgres@localhost:5432/hostel`.
+
+The tests create a temporary schema named `test_<process id>` in the database you point them at and drop it when they finish, so they never touch the app's own tables.
 
 Demo accounts created by `npm run seed`:
 
@@ -40,7 +45,7 @@ The seed data includes:
 - Paystack records in all three statuses;
 - complaints at every stage. When the server starts, one complaint escalates to the Dean and another triggers the 24-hour reminder.
 
-Run `npm run seed -- --reset` to start again. A database created by an older version of this app is refused with a message asking you to do this.
+Run `npm run seed -- --reset` to start again; this **drops every table and deletes all data**. A database created by an older version of this app's schema is refused with a message asking you to do this.
 
 Without seed data, the first start creates a System Administrator from `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`. If no password is set, a random one is generated and printed once to the console.
 
@@ -168,7 +173,8 @@ Copy `.env.example` to `.env`:
 | `PORT` | `3000` | HTTP port |
 | `NODE_ENV` | `development` | `production` enables secure cookies and caching |
 | `SESSION_SECRET` | random (dev only) | **Required in production** |
-| `DATABASE_PATH` | `data/hostel.db` | SQLite file |
+| `DATABASE_URL` | none (required) | PostgreSQL connection string |
+| `DATABASE_SSL` | `false` | `true` to connect over TLS (hosted databases reached over the internet) |
 | `APP_TIMEZONE` | `Africa/Lagos` | Time zone for displayed dates |
 | `JOB_INTERVAL_MINUTES` | `15` | How often allocation and complaint checks run |
 | `APP_URL` | from the request | Public address used for the Paystack return link |
@@ -183,12 +189,12 @@ The complaint time limit, allocation delay, hostel fee, academic session and cou
 
 The repository includes a Render Blueprint ([render.yaml](render.yaml)).
 
-1. In the Render dashboard, choose **New → Blueprint** and select this repository.
+1. In the Render dashboard, choose **New → Blueprint** and select this repository. When asked for `DATABASE_URL`, paste your Supabase **session** connection string (`POSTGRES_URL_NON_POOLING`, port 5432). `DATABASE_SSL` is already `true`.
 2. Enter a strong `BOOTSTRAP_ADMIN_PASSWORD` and your `PAYSTACK_SECRET_KEY`. `SESSION_SECRET` is generated for you.
 3. In the Paystack dashboard, set the webhook URL to `https://<your-service>.onrender.com/paystack/webhook`.
 4. Sign in as `admin@hostel.local`. Create the Hostel Administrator and Dean accounts. The Hostel Administrator then adds hostels and rooms.
 
-**Data persistence:** the free plan has no persistent disk, so the database is reset on every deploy and restart (free services also restart after about 15 idle minutes). To keep data, use a paid plan and enable the commented disk block in `render.yaml`.
+**Data persistence:** all data is stored in PostgreSQL (Supabase), so deploys, restarts and the free plan's idle sleeps no longer reset it. Use the session connection (port 5432), not the transaction pooler (port 6543): the app relies on session-level locks that the transaction pooler does not support.
 
 Do not run `npm run seed` on a public deployment, because its demo passwords are published here.
 

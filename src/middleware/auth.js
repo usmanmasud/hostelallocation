@@ -15,17 +15,17 @@ export const HOME_BY_ROLE = Object.freeze({
  * Loads the signed-in user on every request. A deactivated or deleted account is signed
  * out immediately, so access changes take effect without waiting for the session to expire.
  */
-export function loadCurrentUser(req, res, next) {
+export async function loadCurrentUser(req, res, next) {
   const userId = req.session.userId;
   if (!userId) return next();
-  const user = users.findById(userId);
+  const user = await users.findById(userId);
   if (!user || !user.is_active) {
     return req.session.regenerate((error) => next(error));
   }
   req.user = user;
-  if (user.role === ROLES.STUDENT) req.student = students.findByUserId(user.id);
+  if (user.role === ROLES.STUDENT) req.student = await students.findByUserId(user.id);
   res.locals.currentUser = user;
-  res.locals.unreadCount = notifications.unreadCount(user.id);
+  res.locals.unreadCount = await notifications.unreadCount(user.id);
   next();
 }
 

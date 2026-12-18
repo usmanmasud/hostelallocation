@@ -4,10 +4,8 @@
  * Paystack payment records and complaints at every stage of the escalation timeline.
  *
  *   npm run seed             # refuses to touch a database that already has users
- *   npm run seed -- --reset  # deletes the database file first
+ *   npm run seed -- --reset  # drops every table first (deletes all data)
  */
-import { existsSync, rmSync } from 'node:fs';
-import { config } from '../config.js';
 import { PREFERENCE_QUESTIONS, ROLES } from '../lib/constants.js';
 import { hashPassword } from '../lib/password.js';
 import { HOUR_MS } from '../lib/time.js';
@@ -20,7 +18,7 @@ import * as settings from '../repositories/settings.js';
 import * as students from '../repositories/students.js';
 import * as users from '../repositories/users.js';
 import { runAllocation } from '../services/allocationService.js';
-import { closeDb, getDb, transaction } from './connection.js';
+import { closeDb, initDb, resetSchema, transaction } from './connection.js';
 
 const STAFF_PASSWORD = 'Admin@1234';
 const STUDENT_PASSWORD = 'Student@1234';
@@ -49,14 +47,6 @@ function seededRandom(seed) {
   };
 }
 
-function resetDatabase() {
-  closeDb();
-  for (const suffix of ['', '-wal', '-shm']) {
-    const file = `${config.databasePath}${suffix}`;
-    if (existsSync(file)) rmSync(file);
-  }
-}
-
 function emailFor(name) {
   return `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@student.local`;
 }
@@ -76,9 +66,9 @@ function randomPreferences(random) {
 }
 
 async function seed() {
-  if (process.argv.includes('--reset')) resetDatabase();
-  getDb();
-  if (users.list().length > 0) {
+  if (process.argv.includes('--reset')) await resetSchema();
+  await initDb();
+  if ((await users.list()).length > 0) {
     console.error('The database already contains users. Run `npm run seed -- --reset` to start from scratch.');
     process.exitCode = 1;
     return;
@@ -90,26 +80,27 @@ async function seed() {
   const now = Date.now();
   const hoursAgo = (hours) => new Date(now - hours * HOUR_MS).toISOString();
 
-  settings.update({ escalationHours: 48, allocationDelayHours: 6, hostelFee: 45000 });
+  await settings.update({ escalationHours: 48, allocationDelayHours: 6, hostelFee: 45000 });
 
-  const { deanId, roster } = transaction(() => {
-    users.create({ name: 'System Administrator', email: 'admin@hostel.local', passwordHash: staffHash, role: ROLES.SYSTEM_ADMIN });
-    users.create({ name: 'Hostel Administrator', email: 'hostel.admin@hostel.local', passwordHash: staffHash, role: ROLES.HOSTEL_ADMIN });
-    const dean = users.create({ name: 'Dean of Student Affairs', email: 'dean@hostel.local', passwordHash: staffHash, role: ROLES.DEAN });
+  const { deanId, roster } = await transaction(async () => {
+    await users.create({ name: 'System Administrator', email: 'admin@hostel.local', passwordHash: staffHash, role: ROLES.SYSTEM_ADMIN });
+    await users.create({ name: 'Hostel Administrator', email: 'hostel.admin@hostel.local', passwordHash: staffHash, role: ROLES.HOSTEL_ADMIN });
+    const dean = await users.create({ name: 'Dean of Student Affairs', email: 'dean@hostel.local', passwordHash: staffHash, role: ROLES.DEAN });
 
     for (const hostel of [{ name: 'Unity Hall', gender: 'male', prefix: 'U' }, { name: 'Excellence Hall', gender: 'female', prefix: 'E' }]) {
-      ROOM_PLAN.forEach(([level, capacity], index) => {
-        rooms.create({ hostelName: hostel.name, roomNumber: `${hostel.prefix}${level / 100}${String(index + 1).padStart(2, '0')}`, gender: hostel.gender, level, capacity });
-      });
+      for (const [index, [level, capacity]] of ROOM_PLAN.entries()) {
+        await rooms.create({ hostelName: hostel.name, roomNumber: `${hostel.prefix}${level / 100}${String(index + 1).padStart(2, '0')}`, gender: hostel.gender, level, capacity });
+      }
     }
 
     const people = [
       ...MALE_NAMES.map((name, i) => ({ name, gender: 'male', level: LEVEL_PLAN[i % LEVEL_PLAN.length] })),
       ...FEMALE_NAMES.map((name, i) => ({ name, gender: 'female', level: LEVEL_PLAN[i % LEVEL_PLAN.length] })),
     ];
-    const created = people.map(({ name, gender, level }, index) => {
-      const userId = users.create({ name, email: emailFor(name), passwordHash: studentHash, role: ROLES.STUDENT });
-      const studentId = students.create({
+    const created = [];
+    for (const [index, { name, gender, level }] of people.entries()) {
+      const userId = await users.create({ name, email: emailFor(name), passwordHash: studentHash, role: ROLES.STUDENT });
+      const studentId = await students.create({
         userId,
         matricNumber: `UG/${2026 - level / 100 + 1}/${String(index + 1).padStart(3, '0')}`,
         gender,
@@ -117,8 +108,8 @@ async function seed() {
         level,
         phone: `080${String(30000000 + index * 7919).slice(0, 8)}`,
       });
-      return { studentId, index };
-    });
+      created.push({ studentId, index });
+    }
     return { deanId: dean, roster: created };
   });
 
@@ -128,31 +119,33 @@ async function seed() {
   const notApplied = new Set([15, 31]);
   for (const s of roster) {
     if (recent.has(s.index) || notApplied.has(s.index)) continue;
-    preferences.upsert(s.studentId, randomPreferences(random), hoursAgo(48 + s.index / 10));
+    await preferences.upsert(s.studentId, randomPreferences(random), hoursAgo(48 + s.index / 10));
   }
-  const run = runAllocation();
-  for (const s of roster) if (recent.has(s.index)) preferences.upsert(s.studentId, randomPreferences(random), hoursAgo(1));
+  const run = await runAllocation();
+  for (const s of roster) if (recent.has(s.index)) await preferences.upsert(s.studentId, randomPreferences(random), hoursAgo(1));
 
-  transaction(() => {
+  await transaction(async () => {
     // Paystack payment records (demo references). Paid students have one successful attempt;
     // some show a failed or pending attempt; the rest have not paid yet.
-    roster.forEach((s) => {
-      if (!allocations.findActiveByStudent(s.studentId)) return;
+    const allocated = [];
+    for (const s of roster) {
+      const allocation = await allocations.findActiveByStudent(s.studentId);
+      if (!allocation) continue;
+      allocated.push({ ...s, roomId: allocation.room_id });
       const kind = ['successful', 'successful', 'failed', 'pending', 'none'][s.index % 5];
-      if (kind === 'none') return;
+      if (kind === 'none') continue;
       const reference = `DEMO-${s.studentId}-${1000 + s.index}`;
-      payments.createAttempt({ studentId: s.studentId, amount: 45000, reference });
-      payments.recordResult(reference, {
+      await payments.createAttempt({ studentId: s.studentId, amount: 45000, reference });
+      await payments.recordResult(reference, {
         status: kind,
         gatewayResponse: { successful: 'Approved', failed: 'Declined', pending: null }[kind],
       });
-    });
+    }
 
-    const allocated = roster.filter((s) => allocations.findActiveByStudent(s.studentId));
     const file = (student, hours, category, title, description) =>
       complaints.create({
         studentId: student.studentId,
-        roomId: allocations.findActiveByStudent(student.studentId).room_id,
+        roomId: student.roomId,
         category,
         title,
         description,
@@ -160,23 +153,23 @@ async function seed() {
       });
 
     // 50 hours old, never attended to: escalated to the Dean on the first background check.
-    file(allocated[0], 50, 'plumbing', 'Bathroom tap is leaking', 'The tap in our bathroom has been dripping constantly for two days and the floor stays wet.');
+    await file(allocated[0], 50, 'plumbing', 'Bathroom tap is leaking', 'The tap in our bathroom has been dripping constantly for two days and the floor stays wet.');
     // 30 hours old, opened but no feedback: triggers the 24-hour reminder.
-    const seen = file(allocated[1], 30, 'electrical', 'Ceiling fan not working', 'The ceiling fan stopped working completely. The switch works but the fan does not turn.');
-    complaints.markSeen(seen, hoursAgo(26));
+    const seen = await file(allocated[1], 30, 'electrical', 'Ceiling fan not working', 'The ceiling fan stopped working completely. The switch works but the fan does not turn.');
+    await complaints.markSeen(seen, hoursAgo(26));
     // New, still pending.
-    file(allocated[2], 3, 'furniture', 'Broken wardrobe door', 'One wardrobe door came off its hinges and cannot be closed.');
+    await file(allocated[2], 3, 'furniture', 'Broken wardrobe door', 'One wardrobe door came off its hinges and cannot be closed.');
     // Answered by the Hostel Administrator, so it will not escalate.
-    const answered = file(allocated[3], 20, 'cleaning', 'Corridor bins not emptied', 'The waste bins on our corridor have not been emptied for several days and smell badly.');
-    complaints.sendFeedback(answered, { feedback: 'The cleaning team has been told and will empty the bins today.', resolve: false }, hoursAgo(18));
+    const answered = await file(allocated[3], 20, 'cleaning', 'Corridor bins not emptied', 'The waste bins on our corridor have not been emptied for several days and smell badly.');
+    await complaints.sendFeedback(answered, { feedback: 'The cleaning team has been told and will empty the bins today.', resolve: false }, hoursAgo(18));
     // Resolved.
-    const resolved = file(allocated[4], 72, 'electrical', 'Faulty socket near the window', 'The wall socket near the window sparks when anything is plugged in. It is unsafe.');
-    complaints.sendFeedback(resolved, { feedback: 'The socket was replaced by the maintenance team.', resolve: true }, hoursAgo(60));
+    const resolved = await file(allocated[4], 72, 'electrical', 'Faulty socket near the window', 'The wall socket near the window sparks when anything is plugged in. It is unsafe.');
+    await complaints.sendFeedback(resolved, { feedback: 'The socket was replaced by the maintenance team.', resolve: true }, hoursAgo(60));
     // Escalated earlier and already confirmed by the Dean.
-    const confirmed = file(allocated[5], 100, 'security', 'Hostel gate lock is broken', 'The lock on the side gate has been broken for days, so anyone can walk in at night.');
-    complaints.markSeen(confirmed, hoursAgo(90));
-    complaints.markEscalated(confirmed, hoursAgo(52));
-    complaints.confirmByDean(confirmed, { deanId, confirmation: 'Confirmed. Works has been instructed to replace the lock this week, and security will patrol the gate until then.', status: 'escalated' }, hoursAgo(40));
+    const confirmed = await file(allocated[5], 100, 'security', 'Hostel gate lock is broken', 'The lock on the side gate has been broken for days, so anyone can walk in at night.');
+    await complaints.markSeen(confirmed, hoursAgo(90));
+    await complaints.markEscalated(confirmed, hoursAgo(52));
+    await complaints.confirmByDean(confirmed, { deanId, confirmation: 'Confirmed. Works has been instructed to replace the lock this week, and security will patrol the gate until then.', status: 'escalated' }, hoursAgo(40));
   });
 
   console.log('Demo data created.\n');
@@ -189,5 +182,8 @@ async function seed() {
   console.log('  On the first background check, one complaint escalates to the Dean and one triggers a reminder.');
 }
 
-await seed();
-closeDb();
+try {
+  await seed();
+} finally {
+  await closeDb();
+}

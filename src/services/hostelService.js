@@ -15,16 +15,17 @@ import { notifyUser } from './notificationService.js';
  * already waiting for them. Applications close when this reaches zero (FR4), which is what
  * guarantees that every accepted applicant can be placed.
  */
-export function openPlaces(gender, level) {
-  return Math.max(0, rooms.freeBeds(gender, level) - students.countAwaitingAllocation({ gender, level }));
+export async function openPlaces(gender, level) {
+  const [beds, waiting] = await Promise.all([rooms.freeBeds(gender, level), students.countAwaitingAllocation({ gender, level })]);
+  return Math.max(0, beds - waiting);
 }
 
 /** What the student can do with the application form right now. */
-export function applicationState(student) {
-  const application = preferences.findByStudentId(student.id);
-  if (allocations.findActiveByStudent(student.id)) return { status: 'allocated', application };
+export async function applicationState(student) {
+  const application = await preferences.findByStudentId(student.id);
+  if (await allocations.findActiveByStudent(student.id)) return { status: 'allocated', application };
   if (application) return { status: 'waiting', application };
-  const places = openPlaces(student.gender, student.level);
+  const places = await openPlaces(student.gender, student.level);
   return { status: places > 0 ? 'open' : 'closed', application: null, places };
 }
 
@@ -33,42 +34,42 @@ export function applicationState(student) {
  * accepted while a place is open for the student's level; an applicant may edit their
  * answers until a room is allocated.
  */
-export function applyForAccommodation(student, answers) {
-  transaction(() => {
-    const state = applicationState(student);
+export async function applyForAccommodation(student, answers) {
+  await transaction(async () => {
+    const state = await applicationState(student);
     if (state.status === 'allocated') {
       throw new DomainError('Your application is closed because you have already been allocated a room.');
     }
     if (state.status === 'closed') {
       throw new DomainError(`Applications for ${student.level} Level are closed because all rooms for your level are occupied.`);
     }
-    preferences.upsert(student.id, answers);
+    await preferences.upsert(student.id, answers);
   });
 }
 
 // ---------------------------------------------------------------- complaints
 
-export function submitComplaint(student, { category, title, description }) {
-  const allocation = allocations.findActiveByStudent(student.id);
+export async function submitComplaint(student, { category, title, description }) {
+  const allocation = await allocations.findActiveByStudent(student.id);
   if (!allocation) throw new DomainError('You can submit hostel complaints once you have been allocated a room.');
   return complaints.create({ studentId: student.id, roomId: allocation.room_id, category, title, description });
 }
 
 /** The Hostel Administrator opening a complaint marks it as seen (FR10). */
-export function openComplaint(complaintId) {
-  complaints.markSeen(complaintId);
+export async function openComplaint(complaintId) {
+  await complaints.markSeen(complaintId);
   return complaints.findById(complaintId);
 }
 
 /** The Hostel Administrator's feedback, which attends to the complaint and stops escalation (FR10). */
-export function sendComplaintFeedback(complaintId, { feedback, resolve }) {
-  transaction(() => {
-    const complaint = complaints.findById(complaintId);
+export async function sendComplaintFeedback(complaintId, { feedback, resolve }) {
+  await transaction(async () => {
+    const complaint = await complaints.findById(complaintId);
     if (!complaint) throw new DomainError('That complaint no longer exists.');
-    if (!complaints.sendFeedback(complaintId, { feedback, resolve })) {
+    if (!(await complaints.sendFeedback(complaintId, { feedback, resolve }))) {
       throw new DomainError('This complaint has been escalated to the Dean of Student Affairs and can no longer be updated here.');
     }
-    notifyUser(complaint.student_user_id, {
+    await notifyUser(complaint.student_user_id, {
       subject: resolve ? 'Your complaint has been resolved' : 'Feedback on your complaint',
       body: `The Hostel Administrator replied to "${complaint.title}": ${feedback}`,
       link: `/student/complaints/${complaintId}`,
@@ -77,12 +78,12 @@ export function sendComplaintFeedback(complaintId, { feedback, resolve }) {
 }
 
 /** The Dean's confirmation of an escalated complaint and its new status (FR13). */
-export function confirmEscalatedComplaint(complaintId, deanId, { confirmation, status }) {
-  transaction(() => {
-    const complaint = complaints.findById(complaintId);
+export async function confirmEscalatedComplaint(complaintId, deanId, { confirmation, status }) {
+  await transaction(async () => {
+    const complaint = await complaints.findById(complaintId);
     if (!complaint || complaint.escalation_level === 0) throw new DomainError('That complaint has not been escalated.');
-    complaints.confirmByDean(complaintId, { deanId, confirmation, status });
-    notifyUser(complaint.student_user_id, {
+    await complaints.confirmByDean(complaintId, { deanId, confirmation, status });
+    await notifyUser(complaint.student_user_id, {
       subject: `The Dean has confirmed your complaint (${labelFor(COMPLAINT_STATUSES, status)})`,
       body: `The Dean of Student Affairs responded to "${complaint.title}": ${confirmation}`,
       link: `/student/complaints/${complaintId}`,
@@ -92,20 +93,20 @@ export function confirmEscalatedComplaint(complaintId, deanId, { confirmation, s
 
 // ---------------------------------------------------------------- rooms
 
-export function createRoom({ hostelName, roomNumber, gender, level, capacity }) {
-  const existingGender = rooms.hostelGender(hostelName);
+export async function createRoom({ hostelName, roomNumber, gender, level, capacity }) {
+  const existingGender = await rooms.hostelGender(hostelName);
   if (existingGender && existingGender !== gender) {
     throw new DomainError(`${hostelName} is a ${existingGender} hostel; new rooms must match.`);
   }
-  if (rooms.findByNumber(hostelName, roomNumber)) {
+  if (await rooms.findByNumber(hostelName, roomNumber)) {
     throw new DomainError(`Room ${roomNumber} already exists in ${hostelName}.`);
   }
   return rooms.create({ hostelName, roomNumber, gender, level, capacity });
 }
 
 /** Updates a room's capacity and level (FR19). Rooms are allocated by the system, not here. */
-export function updateRoom(roomId, { capacity, level }) {
-  const room = rooms.findById(roomId);
+export async function updateRoom(roomId, { capacity, level }) {
+  const room = await rooms.findById(roomId);
   if (!room) throw new DomainError('That room no longer exists.');
   if (capacity < room.current_occupancy) {
     throw new DomainError(`Capacity cannot be lower than the ${room.current_occupancy} student(s) currently in the room.`);
@@ -113,14 +114,14 @@ export function updateRoom(roomId, { capacity, level }) {
   if (level !== room.level && room.current_occupancy > 0) {
     throw new DomainError('The level of a room can only be changed while it is empty.');
   }
-  rooms.update(roomId, { capacity, level });
+  await rooms.update(roomId, { capacity, level });
 }
 
-export function deleteRoom(roomId) {
-  const room = rooms.findById(roomId);
+export async function deleteRoom(roomId) {
+  const room = await rooms.findById(roomId);
   if (!room) throw new DomainError('That room no longer exists.');
-  if (rooms.hasAllocationHistory(roomId)) {
+  if (await rooms.hasAllocationHistory(roomId)) {
     throw new DomainError('This room has allocation records and cannot be deleted.');
   }
-  rooms.remove(roomId);
+  await rooms.remove(roomId);
 }

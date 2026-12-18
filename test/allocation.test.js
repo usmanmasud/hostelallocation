@@ -17,86 +17,86 @@ import { LIVELY, QUIET, createRoom, createStaff, createStudent } from './fixture
 
 beforeEach(resetDatabase);
 
-const roomOf = (studentId) => allocations.findActiveByStudent(studentId)?.room_id;
+const roomOf = async (studentId) => (await allocations.findActiveByStudent(studentId))?.room_id;
 const hoursAgo = (now, hours) => new Date(now.getTime() - hours * HOUR_MS).toISOString();
 
 describe('matching engine allocation', () => {
-  test('pairs compatible applicants together and records their scores', () => {
-    createRoom();
-    createRoom();
-    const quiet1 = createStudent({ answers: QUIET });
-    const lively1 = createStudent({ answers: LIVELY });
-    const quiet2 = createStudent({ answers: QUIET });
-    const lively2 = createStudent({ answers: LIVELY });
+  test('pairs compatible applicants together and records their scores', async () => {
+    await createRoom();
+    await createRoom();
+    const quiet1 = await createStudent({ answers: QUIET });
+    const lively1 = await createStudent({ answers: LIVELY });
+    const quiet2 = await createStudent({ answers: QUIET });
+    const lively2 = await createStudent({ answers: LIVELY });
 
-    const result = runAllocation();
+    const result = await runAllocation();
 
     assert.equal(result.placedCount, 4);
-    assert.equal(roomOf(quiet1.studentId), roomOf(quiet2.studentId));
-    assert.equal(roomOf(lively1.studentId), roomOf(lively2.studentId));
-    assert.notEqual(roomOf(quiet1.studentId), roomOf(lively1.studentId));
-    assert.equal(allocations.findActiveByStudent(quiet1.studentId).compatibility_score, 100);
+    assert.equal(await roomOf(quiet1.studentId), await roomOf(quiet2.studentId));
+    assert.equal(await roomOf(lively1.studentId), await roomOf(lively2.studentId));
+    assert.notEqual(await roomOf(quiet1.studentId), await roomOf(lively1.studentId));
+    assert.equal((await allocations.findActiveByStudent(quiet1.studentId)).compatibility_score, 100);
   });
 
-  test('groups applicants by level: students are only placed in rooms for their level', () => {
-    const level100 = createRoom({ level: 100, capacity: 4 });
-    const level200 = createRoom({ level: 200, capacity: 4 });
-    const fresher = createStudent({ level: 100 });
-    const senior = createStudent({ level: 200, answers: QUIET });
+  test('groups applicants by level: students are only placed in rooms for their level', async () => {
+    const level100 = await createRoom({ level: 100, capacity: 4 });
+    const level200 = await createRoom({ level: 200, capacity: 4 });
+    const fresher = await createStudent({ level: 100 });
+    const senior = await createStudent({ level: 200, answers: QUIET });
 
-    runAllocation();
+    await runAllocation();
 
-    assert.equal(roomOf(fresher.studentId), level100);
-    assert.equal(roomOf(senior.studentId), level200);
+    assert.equal(await roomOf(fresher.studentId), level100);
+    assert.equal(await roomOf(senior.studentId), level200);
   });
 
-  test('never places students in a hostel of the other gender', () => {
-    const maleRoom = createRoom({ hostelName: 'North Hall', gender: 'male', capacity: 4 });
-    const femaleRoom = createRoom({ hostelName: 'South Hall', gender: 'female', capacity: 4 });
-    const male = createStudent({ gender: 'male' });
-    const female = createStudent({ gender: 'female' });
+  test('never places students in a hostel of the other gender', async () => {
+    const maleRoom = await createRoom({ hostelName: 'North Hall', gender: 'male', capacity: 4 });
+    const femaleRoom = await createRoom({ hostelName: 'South Hall', gender: 'female', capacity: 4 });
+    const male = await createStudent({ gender: 'male' });
+    const female = await createStudent({ gender: 'female' });
 
-    runAllocation();
+    await runAllocation();
 
-    assert.equal(roomOf(male.studentId), maleRoom);
-    assert.equal(roomOf(female.studentId), femaleRoom);
+    assert.equal(await roomOf(male.studentId), maleRoom);
+    assert.equal(await roomOf(female.studentId), femaleRoom);
   });
 
-  test('skips students who have not applied or whose accounts are deactivated', () => {
-    createRoom({ capacity: 4 });
-    const notApplied = createStudent({ answers: null });
-    const deactivated = createStudent();
-    users.setActive(deactivated.userId, false);
-    const ready = createStudent();
+  test('skips students who have not applied or whose accounts are deactivated', async () => {
+    await createRoom({ capacity: 4 });
+    const notApplied = await createStudent({ answers: null });
+    const deactivated = await createStudent();
+    await users.setActive(deactivated.userId, false);
+    const ready = await createStudent();
 
-    assert.equal(runAllocation().placedCount, 1);
-    assert.ok(roomOf(ready.studentId));
-    assert.equal(roomOf(notApplied.studentId), undefined);
-    assert.equal(roomOf(deactivated.studentId), undefined);
+    assert.equal((await runAllocation()).placedCount, 1);
+    assert.ok(await roomOf(ready.studentId));
+    assert.equal(await roomOf(notApplied.studentId), undefined);
+    assert.equal(await roomOf(deactivated.studentId), undefined);
   });
 
-  test('fills partly occupied rooms before opening empty ones', () => {
-    const first = createRoom({ roomNumber: 'A1' });
-    createRoom({ roomNumber: 'A2' });
-    createStudent();
-    runAllocation();
+  test('fills partly occupied rooms before opening empty ones', async () => {
+    const first = await createRoom({ roomNumber: 'A1' });
+    await createRoom({ roomNumber: 'A2' });
+    await createStudent();
+    await runAllocation();
 
-    const second = createStudent();
-    runAllocation();
+    const second = await createStudent();
+    await runAllocation();
 
-    assert.equal(roomOf(second.studentId), first);
-    assert.equal(rooms.findById(first).current_occupancy, 2);
+    assert.equal(await roomOf(second.studentId), first);
+    assert.equal((await rooms.findById(first)).current_occupancy, 2);
   });
 
-  test('notifies allocated students and the Hostel Administrator (FR15)', () => {
-    const adminId = createStaff(ROLES.HOSTEL_ADMIN);
-    createRoom();
-    const student = createStudent();
+  test('notifies allocated students and the Hostel Administrator (FR15)', async () => {
+    const adminId = await createStaff(ROLES.HOSTEL_ADMIN);
+    await createRoom();
+    const student = await createStudent();
 
-    runAllocation();
+    await runAllocation();
 
-    assert.match(notifications.listForUser(student.userId)[0].subject, /allocated/);
-    assert.match(notifications.listForUser(adminId)[0].subject, /New room allocation/);
+    assert.match((await notifications.listForUser(student.userId))[0].subject, /allocated/);
+    assert.match((await notifications.listForUser(adminId))[0].subject, /New room allocation/);
   });
 
   test('candidate rooms include every partial room plus just enough empty rooms', () => {
@@ -116,105 +116,106 @@ describe('matching engine allocation', () => {
 describe('automatic allocation within 24 hours (FR3)', () => {
   const NOW = new Date('2026-11-10T12:00:00Z');
 
-  test('waits for the allocation delay, then matches the whole level together', () => {
-    settings.update({ allocationDelayHours: 6 });
-    createRoom({ capacity: 4 });
-    const early = createStudent({ appliedAt: hoursAgo(NOW, 5) });
-    const later = createStudent({ appliedAt: hoursAgo(NOW, 1) });
+  test('waits for the allocation delay, then matches the whole level together', async () => {
+    await settings.update({ allocationDelayHours: 6 });
+    await createRoom({ capacity: 4 });
+    const early = await createStudent({ appliedAt: hoursAgo(NOW, 5) });
+    const later = await createStudent({ appliedAt: hoursAgo(NOW, 1) });
 
-    assert.equal(runDueAllocations({ now: NOW }).placedCount, 0, 'nobody has waited 6 hours yet');
+    assert.equal((await runDueAllocations({ now: NOW })).placedCount, 0, 'nobody has waited 6 hours yet');
 
-    const result = runDueAllocations({ now: new Date(NOW.getTime() + 1.5 * HOUR_MS) });
+    const result = await runDueAllocations({ now: new Date(NOW.getTime() + 1.5 * HOUR_MS) });
     assert.equal(result.placedCount, 2, 'the later applicant is matched with the earlier one');
-    assert.equal(roomOf(early.studentId), roomOf(later.studentId));
+    assert.equal(await roomOf(early.studentId), await roomOf(later.studentId));
   });
 
-  test('only matches the levels that are due', () => {
-    settings.update({ allocationDelayHours: 6 });
-    createRoom({ level: 100 });
-    createRoom({ level: 300 });
-    const due = createStudent({ level: 100, appliedAt: hoursAgo(NOW, 7) });
-    const notDue = createStudent({ level: 300, appliedAt: hoursAgo(NOW, 2) });
+  test('only matches the levels that are due', async () => {
+    await settings.update({ allocationDelayHours: 6 });
+    await createRoom({ level: 100 });
+    await createRoom({ level: 300 });
+    const due = await createStudent({ level: 100, appliedAt: hoursAgo(NOW, 7) });
+    const notDue = await createStudent({ level: 300, appliedAt: hoursAgo(NOW, 2) });
 
-    runDueAllocations({ now: NOW });
+    await runDueAllocations({ now: NOW });
 
-    assert.ok(roomOf(due.studentId));
-    assert.equal(roomOf(notDue.studentId), undefined);
+    assert.ok(await roomOf(due.studentId));
+    assert.equal(await roomOf(notDue.studentId), undefined);
   });
 
-  test('with no delay, every waiting application is matched at the next check', () => {
-    settings.update({ allocationDelayHours: 0 });
-    createRoom();
-    const student = createStudent({ appliedAt: NOW.toISOString() });
-    assert.equal(runDueAllocations({ now: NOW }).placedCount, 1);
-    assert.ok(roomOf(student.studentId));
+  test('with no delay, every waiting application is matched at the next check', async () => {
+    await settings.update({ allocationDelayHours: 0 });
+    await createRoom();
+    const student = await createStudent({ appliedAt: NOW.toISOString() });
+    assert.equal((await runDueAllocations({ now: NOW })).placedCount, 1);
+    assert.ok(await roomOf(student.studentId));
   });
 });
 
 describe('applications (FR2, FR4)', () => {
-  test('are accepted only while a bed is open for the student\'s level', () => {
-    createRoom({ level: 100, capacity: 2 });
-    const first = students.findById(createStudent({ answers: null }).studentId);
-    const second = students.findById(createStudent({ answers: null }).studentId);
-    const third = students.findById(createStudent({ answers: null }).studentId);
-    const otherLevel = students.findById(createStudent({ level: 200, answers: null }).studentId);
+  test('are accepted only while a bed is open for the student\'s level', async () => {
+    await createRoom({ level: 100, capacity: 2 });
+    const first = await students.findById((await createStudent({ answers: null })).studentId);
+    const second = await students.findById((await createStudent({ answers: null })).studentId);
+    const third = await students.findById((await createStudent({ answers: null })).studentId);
+    const otherLevel = await students.findById((await createStudent({ level: 200, answers: null })).studentId);
 
-    applyForAccommodation(first, QUIET);
-    applyForAccommodation(second, QUIET);
+    await applyForAccommodation(first, QUIET);
+    await applyForAccommodation(second, QUIET);
 
-    assert.equal(openPlaces('male', 100), 0);
-    assert.equal(applicationState(third).status, 'closed');
-    assert.throws(() => applyForAccommodation(third, QUIET), /closed because all rooms for your level are occupied/);
-    assert.equal(applicationState(otherLevel).status, 'closed', 'no rooms exist for 200 Level');
+    assert.equal(await openPlaces('male', 100), 0);
+    assert.equal((await applicationState(third)).status, 'closed');
+    await assert.rejects(() => applyForAccommodation(third, QUIET), /closed because all rooms for your level are occupied/);
+    assert.equal((await applicationState(otherLevel)).status, 'closed', 'no rooms exist for 200 Level');
   });
 
-  test('every accepted applicant is placed, however low their scores', () => {
-    createRoom({ capacity: 2 });
-    createRoom({ capacity: 2 });
-    const ids = [QUIET, LIVELY, QUIET, { ...LIVELY, sleepSchedule: 'moderate' }].map((answers) => {
-      const student = students.findById(createStudent({ answers: null }).studentId);
-      applyForAccommodation(student, answers);
-      return student.id;
-    });
+  test('every accepted applicant is placed, however low their scores', async () => {
+    await createRoom({ capacity: 2 });
+    await createRoom({ capacity: 2 });
+    const ids = [];
+    for (const answers of [QUIET, LIVELY, QUIET, { ...LIVELY, sleepSchedule: 'moderate' }]) {
+      const student = await students.findById((await createStudent({ answers: null })).studentId);
+      await applyForAccommodation(student, answers);
+      ids.push(student.id);
+    }
 
-    runAllocation();
+    await runAllocation();
 
-    assert.ok(ids.every((id) => roomOf(id)));
+    for (const id of ids) assert.ok(await roomOf(id));
   });
 
-  test('can be edited until a room is allocated, then are locked', () => {
-    createRoom();
-    const student = students.findById(createStudent({ answers: null }).studentId);
-    applyForAccommodation(student, QUIET);
-    applyForAccommodation(student, LIVELY);
-    assert.equal(applicationState(student).status, 'waiting');
+  test('can be edited until a room is allocated, then are locked', async () => {
+    await createRoom();
+    const student = await students.findById((await createStudent({ answers: null })).studentId);
+    await applyForAccommodation(student, QUIET);
+    await applyForAccommodation(student, LIVELY);
+    assert.equal((await applicationState(student)).status, 'waiting');
 
-    runAllocation();
+    await runAllocation();
 
-    assert.equal(applicationState(student).status, 'allocated');
-    assert.throws(() => applyForAccommodation(student, QUIET), DomainError);
+    assert.equal((await applicationState(student)).status, 'allocated');
+    await assert.rejects(() => applyForAccommodation(student, QUIET), DomainError);
   });
 });
 
 describe('removing an account (FR16)', () => {
-  test('frees the student\'s bed and updates the remaining roommate', () => {
-    const adminId = createStaff(ROLES.SYSTEM_ADMIN);
-    const roomId = createRoom();
-    const leaving = createStudent();
-    const staying = createStudent();
-    runAllocation();
+  test('frees the student\'s bed and updates the remaining roommate', async () => {
+    const adminId = await createStaff(ROLES.SYSTEM_ADMIN);
+    const roomId = await createRoom();
+    const leaving = await createStudent();
+    const staying = await createStudent();
+    await runAllocation();
 
-    removeAccount(adminId, leaving.userId);
+    await removeAccount(adminId, leaving.userId);
 
-    assert.equal(users.findById(leaving.userId), undefined);
-    assert.equal(rooms.findById(roomId).current_occupancy, 1);
-    assert.equal(allocations.findActiveByStudent(staying.studentId).compatibility_score, null);
+    assert.equal(await users.findById(leaving.userId), undefined);
+    assert.equal((await rooms.findById(roomId)).current_occupancy, 1);
+    assert.equal((await allocations.findActiveByStudent(staying.studentId)).compatibility_score, null);
   });
 
-  test('refuses to remove the last System Administrator or your own account', () => {
-    const only = createStaff(ROLES.SYSTEM_ADMIN);
-    const other = createStaff(ROLES.HOSTEL_ADMIN);
-    assert.throws(() => removeAccount(only, only), /your own account/);
-    assert.throws(() => removeAccount(other, only), /At least one active System Administrator/);
+  test('refuses to remove the last System Administrator or your own account', async () => {
+    const only = await createStaff(ROLES.SYSTEM_ADMIN);
+    const other = await createStaff(ROLES.HOSTEL_ADMIN);
+    await assert.rejects(() => removeAccount(only, only), /your own account/);
+    await assert.rejects(() => removeAccount(other, only), /At least one active System Administrator/);
   });
 });

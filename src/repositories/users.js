@@ -1,71 +1,73 @@
-import { nullable, statement } from '../db/connection.js';
+import { all, nullable, one, run } from '../db/connection.js';
 import { nowIso } from '../lib/time.js';
 
 const PUBLIC_COLUMNS = 'id, name, email, role, is_active, created_at, last_login_at';
 
 export function findById(id) {
-  return statement(`SELECT ${PUBLIC_COLUMNS} FROM users WHERE id = ?`).get(id);
+  return one(`SELECT ${PUBLIC_COLUMNS} FROM users WHERE id = $1`, [id]);
 }
 
 /** Includes the password hash; use only for authentication. */
 export function findByEmailWithHash(email) {
-  return statement(`SELECT ${PUBLIC_COLUMNS}, password_hash FROM users WHERE email = ?`).get(email);
+  return one(`SELECT ${PUBLIC_COLUMNS}, password_hash FROM users WHERE lower(email) = lower($1)`, [email]);
 }
 
-export function findHashById(id) {
-  return statement('SELECT password_hash FROM users WHERE id = ?').get(id)?.password_hash;
+export async function findHashById(id) {
+  return (await one('SELECT password_hash FROM users WHERE id = $1', [id]))?.password_hash;
 }
 
-export function emailExists(email) {
-  return Boolean(statement('SELECT 1 FROM users WHERE email = ?').get(email));
+export async function emailExists(email) {
+  return Boolean(await one('SELECT 1 FROM users WHERE lower(email) = lower($1)', [email]));
 }
 
-export function create({ name, email, passwordHash, role }) {
-  const result = statement(
-    `INSERT INTO users (name, email, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?)`,
-  ).run(name, email, passwordHash, role, nowIso());
-  return Number(result.lastInsertRowid);
+export async function create({ name, email, passwordHash, role }) {
+  const row = await one(
+    `INSERT INTO users (name, email, password_hash, role, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+    [name, email, passwordHash, role, nowIso()],
+  );
+  return row.id;
 }
 
 export function list({ role, search } = {}) {
   const pattern = search ? `%${search}%` : null;
-  return statement(
+  return all(
     `SELECT ${PUBLIC_COLUMNS} FROM users
-      WHERE (:role IS NULL OR role = :role)
-        AND (:pattern IS NULL OR name LIKE :pattern OR email LIKE :pattern)
+      WHERE (:role::text IS NULL OR role = :role)
+        AND (:pattern::text IS NULL OR name ILIKE :pattern OR email ILIKE :pattern)
       ORDER BY role, name`,
-  ).all({ role: nullable(role), pattern });
+    { role: nullable(role), pattern },
+  );
 }
 
 export function listActiveByRole(role) {
-  return statement(`SELECT ${PUBLIC_COLUMNS} FROM users WHERE role = ? AND is_active = 1`).all(role);
+  return all(`SELECT ${PUBLIC_COLUMNS} FROM users WHERE role = $1 AND is_active`, [role]);
 }
 
-export function countActiveByRole(role) {
-  return statement('SELECT COUNT(*) AS count FROM users WHERE role = ? AND is_active = 1').get(role).count;
+export async function countActiveByRole(role) {
+  return (await one('SELECT COUNT(*) AS count FROM users WHERE role = $1 AND is_active', [role])).count;
 }
 
 export function countsByRole() {
-  return statement('SELECT role, COUNT(*) AS count FROM users GROUP BY role').all();
+  return all('SELECT role, COUNT(*) AS count FROM users GROUP BY role');
 }
 
-export function update(id, { name, email }) {
-  statement('UPDATE users SET name = ?, email = ? WHERE id = ?').run(name, email, id);
+export async function update(id, { name, email }) {
+  await run('UPDATE users SET name = $1, email = $2 WHERE id = $3', [name, email, id]);
 }
 
-export function setActive(id, isActive) {
-  statement('UPDATE users SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, id);
+export async function setActive(id, isActive) {
+  await run('UPDATE users SET is_active = $1 WHERE id = $2', [Boolean(isActive), id]);
 }
 
-export function setPasswordHash(id, passwordHash) {
-  statement('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id);
+export async function setPasswordHash(id, passwordHash) {
+  await run('UPDATE users SET password_hash = $1 WHERE id = $2', [passwordHash, id]);
 }
 
-export function recordLogin(id) {
-  statement('UPDATE users SET last_login_at = ? WHERE id = ?').run(nowIso(), id);
+export async function recordLogin(id) {
+  await run('UPDATE users SET last_login_at = $1 WHERE id = $2', [nowIso(), id]);
 }
 
 /** Deletes the user; profile, application, allocation, complaints and payments cascade. */
-export function remove(id) {
-  statement('DELETE FROM users WHERE id = ?').run(id);
+export async function remove(id) {
+  await run('DELETE FROM users WHERE id = $1', [id]);
 }

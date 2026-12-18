@@ -1,56 +1,46 @@
 import session from 'express-session';
-import { statement } from '../db/connection.js';
+import { one, run } from '../db/connection.js';
 
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
 
-/** Stores express-session data in the application's SQLite database. */
-export class SqliteSessionStore extends session.Store {
+/** Calls an express-session callback with the result of `work`, or with its error. */
+function settle(work, callback) {
+  work().then((result) => callback(null, result), (error) => callback(error));
+}
+
+/** Stores express-session data in the application's PostgreSQL database. */
+export class PgSessionStore extends session.Store {
   #expiresAt(sessionData) {
     const expires = sessionData?.cookie?.expires;
     return expires ? new Date(expires).getTime() : Date.now() + DEFAULT_TTL_MS;
   }
 
   get(sid, callback) {
-    try {
-      const row = statement('SELECT data, expires_at FROM sessions WHERE sid = ?').get(sid);
-      if (!row || row.expires_at <= Date.now()) return callback(null, null);
-      callback(null, JSON.parse(row.data));
-    } catch (error) {
-      callback(error);
-    }
+    settle(async () => {
+      const row = await one('SELECT data, expires_at FROM sessions WHERE sid = $1', [sid]);
+      return row && row.expires_at > Date.now() ? JSON.parse(row.data) : null;
+    }, callback);
   }
 
   set(sid, sessionData, callback = () => {}) {
-    try {
-      statement(
-        `INSERT INTO sessions (sid, data, expires_at) VALUES (?, ?, ?)
+    settle(async () => {
+      await run(
+        `INSERT INTO sessions (sid, data, expires_at) VALUES ($1, $2, $3)
          ON CONFLICT (sid) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at`,
-      ).run(sid, JSON.stringify(sessionData), this.#expiresAt(sessionData));
-      callback(null);
-    } catch (error) {
-      callback(error);
-    }
+        [sid, JSON.stringify(sessionData), this.#expiresAt(sessionData)],
+      );
+    }, callback);
   }
 
   touch(sid, sessionData, callback = () => {}) {
-    try {
-      statement('UPDATE sessions SET expires_at = ? WHERE sid = ?').run(this.#expiresAt(sessionData), sid);
-      callback(null);
-    } catch (error) {
-      callback(error);
-    }
+    settle(() => run('UPDATE sessions SET expires_at = $1 WHERE sid = $2', [this.#expiresAt(sessionData), sid]), callback);
   }
 
   destroy(sid, callback = () => {}) {
-    try {
-      statement('DELETE FROM sessions WHERE sid = ?').run(sid);
-      callback(null);
-    } catch (error) {
-      callback(error);
-    }
+    settle(() => run('DELETE FROM sessions WHERE sid = $1', [sid]), callback);
   }
 
-  pruneExpired() {
-    statement('DELETE FROM sessions WHERE expires_at <= ?').run(Date.now());
+  async pruneExpired() {
+    await run('DELETE FROM sessions WHERE expires_at <= $1', [Date.now()]);
   }
 }

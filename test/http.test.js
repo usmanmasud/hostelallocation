@@ -67,11 +67,11 @@ function fakePaystack() {
 }
 
 before(async () => {
-  resetDatabase();
-  settings.update({ allocationDelayHours: 0, hostelFee: 45000 });
+  await resetDatabase();
+  await settings.update({ allocationDelayHours: 0, hostelFee: 45000 });
   const passwordHash = await hashPassword('Staff@1234');
-  users.create({ name: 'Sys Admin', email: 'sys@test.local', passwordHash, role: ROLES.SYSTEM_ADMIN });
-  users.create({ name: 'Hostel Admin', email: 'hostel@test.local', passwordHash, role: ROLES.HOSTEL_ADMIN });
+  await users.create({ name: 'Sys Admin', email: 'sys@test.local', passwordHash, role: ROLES.SYSTEM_ADMIN });
+  await users.create({ name: 'Hostel Admin', email: 'hostel@test.local', passwordHash, role: ROLES.HOSTEL_ADMIN });
   server = createApp().listen(0);
   await new Promise((resolve) => server.once('listening', resolve));
   baseUrl = `http://127.0.0.1:${server.address().port}`;
@@ -193,8 +193,8 @@ describe('end-to-end workflow', () => {
     assert.equal(started.status, 303);
     assert.equal(started.location, 'https://checkout.paystack.com/test-session');
 
-    const profile = students.findByUserId(users.list({ search: 'amina@test.local' })[0].id);
-    const [attempt] = payments.listByStudent(profile.id);
+    const profile = await students.findByUserId((await users.list({ search: 'amina@test.local' }))[0].id);
+    const [attempt] = await payments.listByStudent(profile.id);
     assert.equal(attempt.status, 'pending');
 
     const callback = await student.get(`/student/payment/callback?reference=${encodeURIComponent(attempt.paystack_reference)}`);
@@ -209,7 +209,7 @@ describe('end-to-end workflow', () => {
     const other = new Browser();
     await registerStudent(other, { email: 'other@test.local', matricNumber: 'CSC/2026/002' });
     await other.login('other@test.local', 'Student123');
-    const [attempt] = payments.listByStudent(students.findByUserId(users.list({ search: 'amina@test.local' })[0].id).id);
+    const [attempt] = await payments.listByStudent((await students.findByUserId((await users.list({ search: 'amina@test.local' }))[0].id)).id);
     assert.equal((await other.get(`/student/payment/callback?reference=${attempt.paystack_reference}`)).status, 404);
     assert.equal((await other.get('/student/complaints/1')).status, 404);
   });
@@ -238,15 +238,15 @@ describe('end-to-end workflow', () => {
   });
 
   test('an unattended complaint escalates to the Dean, who confirms it (FR12, FR13)', async () => {
-    const profile = students.findByUserId(users.list({ search: 'amina@test.local' })[0].id);
-    const id = complaints.create({
+    const profile = await students.findByUserId((await users.list({ search: 'amina@test.local' }))[0].id);
+    const id = await complaints.create({
       studentId: profile.id,
       category: 'security',
       title: 'Broken gate lock',
       description: 'The side gate lock has been broken for days.',
       submittedAt: new Date(Date.now() - 49 * HOUR_MS).toISOString(),
     });
-    runComplaintCheck();
+    await runComplaintCheck();
 
     assert.match((await dean.get('/dean')).text, /Broken gate lock/);
     assert.match((await hostelAdmin.get(`/admin/complaints/${id}`)).text, /now handled in the Dean's section/);
@@ -265,12 +265,12 @@ describe('end-to-end workflow', () => {
       escalationHours: '72', allocationDelayHours: '4', hostelFee: '50000', academicSession: '2026/2027', courses: 'Computer Science\nLaw',
     });
     assert.equal(saved.status, 302);
-    assert.equal(settings.get('escalationHours'), 72);
+    assert.equal(await settings.get('escalationHours'), 72);
 
-    const other = users.list({ search: 'other@test.local' })[0];
+    const other = (await users.list({ search: 'other@test.local' }))[0];
     await system.get(`/system/users/${other.id}`);
     assert.equal((await system.post(`/system/users/${other.id}/delete`)).location, '/system/users');
-    assert.equal(users.findById(other.id), undefined);
+    assert.equal(await users.findById(other.id), undefined);
   });
 
   test('the Paystack webhook requires a valid signature', async () => {

@@ -38,26 +38,28 @@ router.post('/login', redirectIfAuthenticated, async (req, res) => {
   }
 });
 
-function renderRegister(res, { values = {}, errors = {}, status = 200 } = {}) {
+async function renderRegister(res, { values = {}, errors = {}, status = 200 } = {}) {
+  const courses = await settings.get('courses');
   res.status(status).render('auth/register', {
     title: 'Create student account',
     values,
     errors,
     genders: GENDERS,
     levels: LEVELS,
-    courses: settings.get('courses'),
+    courses,
   });
 }
 
 router.get('/register', redirectIfAuthenticated, (req, res) => renderRegister(res));
 
 router.post('/register', redirectIfAuthenticated, async (req, res) => {
+  const courses = await settings.get('courses');
   const form = new Form(req.body)
     .text('name', { label: 'Full name', min: 3, max: 100 })
     .email('email')
     .text('matricNumber', { label: 'Matric number', min: 4, max: 30 })
     .oneOf('gender', GENDERS, { label: 'Gender' })
-    .oneOf('course', settings.get('courses'), { label: 'Course of study' })
+    .oneOf('course', courses, { label: 'Course of study' })
     .oneOf('level', LEVELS, { label: 'Level' })
     .text('phone', { label: 'Phone number', required: false, max: 20 })
     .password('password', { confirmField: 'confirmPassword' });

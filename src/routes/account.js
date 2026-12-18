@@ -27,18 +27,18 @@ router.post('/account/password', requireAuth, async (req, res) => {
   res.redirect('/account');
 });
 
-router.get('/notifications', requireAuth, (req, res) => {
-  res.render('shared/notifications', { title: 'Notifications', items: notifications.listForUser(req.user.id) });
+router.get('/notifications', requireAuth, async (req, res) => {
+  res.render('shared/notifications', { title: 'Notifications', items: await notifications.listForUser(req.user.id) });
 });
 
-router.post('/notifications/read-all', requireAuth, (req, res) => {
-  notifications.markAllRead(req.user.id);
+router.post('/notifications/read-all', requireAuth, async (req, res) => {
+  await notifications.markAllRead(req.user.id);
   res.redirect('/notifications');
 });
 
 /** Marks a notification read and follows its link (only ever a local path). */
-router.post('/notifications/:id/open', requireAuth, (req, res) => {
-  const item = notifications.markRead(parseId(req.params.id), req.user.id);
+router.post('/notifications/:id/open', requireAuth, async (req, res) => {
+  const item = await notifications.markRead(parseId(req.params.id), req.user.id);
   const link = item?.link?.startsWith('/') && !item.link.startsWith('//') ? item.link : '/notifications';
   res.redirect(link);
 });

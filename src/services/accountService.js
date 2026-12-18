@@ -12,59 +12,61 @@ const DUMMY_HASH = await hashPassword(generatePassword());
 
 /** Creates a student account and its profile (FR1). */
 export async function registerStudent({ name, email, password, matricNumber, gender, course, level, phone }) {
-  if (users.emailExists(email)) throw new DomainError('An account with this email address already exists.');
-  if (students.matricExists(matricNumber)) throw new DomainError('An account with this matric number already exists.');
+  if (await users.emailExists(email)) throw new DomainError('An account with this email address already exists.');
+  if (await students.matricExists(matricNumber)) throw new DomainError('An account with this matric number already exists.');
   const passwordHash = await hashPassword(password);
-  return transaction(() => {
-    const userId = users.create({ name, email, passwordHash, role: ROLES.STUDENT });
-    students.create({ userId, matricNumber, gender, course, level, phone });
+  return transaction(async () => {
+    const userId = await users.create({ name, email, passwordHash, role: ROLES.STUDENT });
+    await students.create({ userId, matricNumber, gender, course, level, phone });
     return userId;
   });
 }
 
 /** Returns the user for valid, active credentials; otherwise throws a DomainError. */
 export async function authenticate(email, password) {
-  const user = users.findByEmailWithHash(email);
+  const user = await users.findByEmailWithHash(email);
   const valid = await verifyPassword(password, user?.password_hash ?? DUMMY_HASH);
   if (!user || !valid) throw new DomainError('Incorrect email address or password.');
   if (!user.is_active) throw new DomainError('This account has been deactivated. Please contact the hostel office.');
-  users.recordLogin(user.id);
+  await users.recordLogin(user.id);
   const { password_hash: _hash, ...publicUser } = user;
   return publicUser;
 }
 
 export async function changePassword(userId, currentPassword, newPassword) {
-  if (!(await verifyPassword(currentPassword, users.findHashById(userId)))) {
+  if (!(await verifyPassword(currentPassword, await users.findHashById(userId)))) {
     throw new DomainError('Your current password is incorrect.');
   }
-  users.setPasswordHash(userId, await hashPassword(newPassword));
+  await users.setPasswordHash(userId, await hashPassword(newPassword));
 }
 
 export async function createStaffAccount({ name, email, password, role }) {
   if (!ADMIN_ROLES.includes(role)) throw new DomainError('Choose one of the three admin roles.');
-  if (users.emailExists(email)) throw new DomainError('An account with this email address already exists.');
+  if (await users.emailExists(email)) throw new DomainError('An account with this email address already exists.');
   return users.create({ name, email, passwordHash: await hashPassword(password), role });
 }
 
-export function updateAccount(userId, { name, email }) {
-  const user = users.findById(userId);
+export async function updateAccount(userId, { name, email }) {
+  const user = await users.findById(userId);
   if (!user) throw new DomainError('That user no longer exists.');
-  const owner = users.findByEmailWithHash(email);
+  const owner = await users.findByEmailWithHash(email);
   if (owner && owner.id !== userId) throw new DomainError('Another account already uses this email address.');
-  users.update(userId, { name, email });
+  await users.update(userId, { name, email });
 }
 
 /** Activates or deactivates an account, never leaving the system without an active System Administrator. */
-export function setAccountActive(actorId, userId, isActive) {
-  const user = users.findById(userId);
-  if (!user) throw new DomainError('That user no longer exists.');
-  if (!isActive && user.id === actorId) throw new DomainError('You cannot deactivate your own account.');
-  if (!isActive) assertKeepsASystemAdmin(user);
-  users.setActive(userId, isActive);
+export async function setAccountActive(actorId, userId, isActive) {
+  await transaction(async () => {
+    const user = await users.findById(userId);
+    if (!user) throw new DomainError('That user no longer exists.');
+    if (!isActive && user.id === actorId) throw new DomainError('You cannot deactivate your own account.');
+    if (!isActive) await assertKeepsASystemAdmin(user);
+    await users.setActive(userId, isActive);
+  });
 }
 
-function assertKeepsASystemAdmin(user) {
-  if (user.role === ROLES.SYSTEM_ADMIN && user.is_active && users.countActiveByRole(ROLES.SYSTEM_ADMIN) <= 1) {
+async function assertKeepsASystemAdmin(user) {
+  if (user.role === ROLES.SYSTEM_ADMIN && user.is_active && (await users.countActiveByRole(ROLES.SYSTEM_ADMIN)) <= 1) {
     throw new DomainError('At least one active System Administrator is required.');
   }
 }
@@ -73,32 +75,32 @@ function assertKeepsASystemAdmin(user) {
  * Removes an account and everything that belongs to it (FR16). A student's bed is freed
  * first so room occupancy stays correct.
  */
-export function removeAccount(actorId, userId) {
-  transaction(() => {
-    const user = users.findById(userId);
+export async function removeAccount(actorId, userId) {
+  await transaction(async () => {
+    const user = await users.findById(userId);
     if (!user) throw new DomainError('That user no longer exists.');
     if (user.id === actorId) throw new DomainError('You cannot remove your own account.');
-    assertKeepsASystemAdmin(user);
-    const student = user.role === ROLES.STUDENT ? students.findByUserId(userId) : null;
-    if (student) releaseAllocation(student.id);
-    users.remove(userId);
+    await assertKeepsASystemAdmin(user);
+    const student = user.role === ROLES.STUDENT ? await students.findByUserId(userId) : null;
+    if (student) await releaseAllocation(student.id);
+    await users.remove(userId);
   });
 }
 
 /** Sets a new random password for a user and returns it so it can be passed on once. */
 export async function resetPassword(userId) {
-  if (!users.findById(userId)) throw new DomainError('That user no longer exists.');
+  if (!(await users.findById(userId))) throw new DomainError('That user no longer exists.');
   const password = generatePassword();
-  users.setPasswordHash(userId, await hashPassword(password));
+  await users.setPasswordHash(userId, await hashPassword(password));
   return password;
 }
 
 /** Creates the first System Administrator when none exists, so a fresh install can be signed into. */
 export async function ensureBootstrapAdmin() {
-  if (users.countActiveByRole(ROLES.SYSTEM_ADMIN) > 0) return null;
+  if ((await users.countActiveByRole(ROLES.SYSTEM_ADMIN)) > 0) return null;
   const email = config.bootstrapAdmin.email.toLowerCase();
-  if (users.emailExists(email)) return null;
+  if (await users.emailExists(email)) return null;
   const password = config.bootstrapAdmin.password || generatePassword();
-  users.create({ name: 'System Administrator', email, passwordHash: await hashPassword(password), role: ROLES.SYSTEM_ADMIN });
+  await users.create({ name: 'System Administrator', email, passwordHash: await hashPassword(password), role: ROLES.SYSTEM_ADMIN });
   return { email, password, generated: !config.bootstrapAdmin.password };
 }

@@ -1,4 +1,5 @@
 # Render Blueprint: Dashboard -> New -> Blueprint -> select this repository.
+# Data lives in an external PostgreSQL database (Supabase), so it is kept across deploys and restarts.
 services:
   - type: web
     name: buk-hostel-management
@@ -10,6 +11,11 @@ services:
     envVars:
       - key: NODE_ENV
         value: production
+      # Supabase connection string (POSTGRES_URL_NON_POOLING). Entered in the Render dashboard; never committed.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: "true"
       - key: SESSION_SECRET
         generateValue: true
       - key: APP_TIMEZONE
@@ -23,11 +29,3 @@ services:
       # Paystack dashboard to https://<your-service>.onrender.com/paystack/webhook
       - key: PAYSTACK_SECRET_KEY
         sync: false
-    # The free plan has no persistent disk: the SQLite database is reset on every
-    # restart or deploy. To keep data, switch to a paid plan and uncomment:
-    # plan: starter
-    # disk:
-    #   name: hostel-data
-    #   mountPath: /var/data
-    #   sizeGB: 1
-    # and add an env var DATABASE_PATH=/var/data/hostel.db

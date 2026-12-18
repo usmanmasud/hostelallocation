@@ -7,7 +7,7 @@ import { viewHelpers } from './lib/viewHelpers.js';
 import { loadCurrentUser } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { csrfProtection, flashMessages } from './middleware/security.js';
-import { SqliteSessionStore } from './middleware/sessionStore.js';
+import { PgSessionStore } from './middleware/sessionStore.js';
 import accountRoutes from './routes/account.js';
 import authRoutes from './routes/auth.js';
 import deanRoutes from './routes/dean.js';
@@ -20,7 +20,7 @@ const SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 
 export function createApp() {
   const app = express();
-  const sessionStore = new SqliteSessionStore();
+  const sessionStore = new PgSessionStore();
 
   app.set('view engine', 'ejs');
   app.set('views', path.join(ROOT_DIR, 'src', 'views'));

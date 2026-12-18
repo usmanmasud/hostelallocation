@@ -24,44 +24,40 @@ export function reminderTime(submittedAt, escalationHours) {
  * - At the deadline (48 hours by default), it moves to the Dean's section and the Dean
  *   and the student are notified.
  */
-export function runComplaintCheck({ now = new Date() } = {}) {
-  const hours = settings.get('escalationHours');
+export async function runComplaintCheck({ now = new Date() } = {}) {
+  const hours = await settings.get('escalationHours');
   const escalationCutoff = nowIso(new Date(now.getTime() - hours * HOUR_MS));
   const reminderCutoff = nowIso(new Date(now.getTime() - Math.max(0, hours - REMINDER_HOURS_BEFORE_ESCALATION) * HOUR_MS));
 
-  return transaction(() => {
-    const escalatedIds = complaints
-      .listDueForEscalation(escalationCutoff)
-      .filter((complaint) => {
-        if (!complaints.markEscalated(complaint.id, nowIso(now))) return false;
-        notifyRole(ROLES.DEAN, {
-          subject: `Complaint #${complaint.id} escalated to you`,
-          body: `"${complaint.title}" from ${complaint.student_name} was not attended to within ${hours} hours. Please confirm it and update its status.`,
-          link: `/dean/complaints/${complaint.id}`,
-        });
-        notifyUser(complaint.student_user_id, {
-          subject: 'Your complaint has been escalated to the Dean',
-          body: `Your complaint "${complaint.title}" was not attended to within ${hours} hours, so it has been sent to the Dean of Student Affairs.`,
-          link: `/student/complaints/${complaint.id}`,
-        });
-        return true;
-      })
-      .map((complaint) => complaint.id);
+  return transaction(async () => {
+    const escalatedIds = [];
+    for (const complaint of await complaints.listDueForEscalation(escalationCutoff)) {
+      if (!(await complaints.markEscalated(complaint.id, nowIso(now)))) continue;
+      await notifyRole(ROLES.DEAN, {
+        subject: `Complaint #${complaint.id} escalated to you`,
+        body: `"${complaint.title}" from ${complaint.student_name} was not attended to within ${hours} hours. Please confirm it and update its status.`,
+        link: `/dean/complaints/${complaint.id}`,
+      });
+      await notifyUser(complaint.student_user_id, {
+        subject: 'Your complaint has been escalated to the Dean',
+        body: `Your complaint "${complaint.title}" was not attended to within ${hours} hours, so it has been sent to the Dean of Student Affairs.`,
+        link: `/student/complaints/${complaint.id}`,
+      });
+      escalatedIds.push(complaint.id);
+    }
 
-    const reminderIds = complaints
-      .listDueForReminder(reminderCutoff)
-      .filter((complaint) => {
-        if (!complaints.markReminderSent(complaint.id)) return false;
-        const deadline = new Date(escalationDeadline(complaint.submitted_at, hours));
-        const hoursLeft = Math.max(1, Math.round((deadline.getTime() - now.getTime()) / HOUR_MS));
-        notifyRole(ROLES.HOSTEL_ADMIN, {
-          subject: `Reminder: complaint #${complaint.id} escalates soon`,
-          body: `"${complaint.title}" has had no feedback. Unless you reply or resolve it, it will be escalated to the Dean in about ${hoursLeft} hour(s).`,
-          link: `/admin/complaints/${complaint.id}`,
-        });
-        return true;
-      })
-      .map((complaint) => complaint.id);
+    const reminderIds = [];
+    for (const complaint of await complaints.listDueForReminder(reminderCutoff)) {
+      if (!(await complaints.markReminderSent(complaint.id))) continue;
+      const deadline = new Date(escalationDeadline(complaint.submitted_at, hours));
+      const hoursLeft = Math.max(1, Math.round((deadline.getTime() - now.getTime()) / HOUR_MS));
+      await notifyRole(ROLES.HOSTEL_ADMIN, {
+        subject: `Reminder: complaint #${complaint.id} escalates soon`,
+        body: `"${complaint.title}" has had no feedback. Unless you reply or resolve it, it will be escalated to the Dean in about ${hoursLeft} hour(s).`,
+        link: `/admin/complaints/${complaint.id}`,
+      });
+      reminderIds.push(complaint.id);
+    }
 
     return { checkedAt: nowIso(now), reminderIds, escalatedIds };
   });

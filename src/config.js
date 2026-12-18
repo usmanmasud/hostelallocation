@@ -17,11 +17,6 @@ function integer(value, fallback) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function resolveDatabasePath(value) {
-  if (value === ':memory:') return value;
-  return value ? path.resolve(ROOT_DIR, value) : path.join(ROOT_DIR, 'data', 'hostel.db');
-}
-
 let temporarySecret;
 
 /** Resolved on first use, so scripts that never start the web server need no secret. */
@@ -42,7 +37,12 @@ export const config = Object.freeze({
   get sessionSecret() {
     return sessionSecret();
   },
-  databasePath: resolveDatabasePath(env.DATABASE_PATH),
+  /** PostgreSQL connection string, e.g. postgres://user:pass@host:5432/hostel */
+  databaseUrl: env.DATABASE_URL || '',
+  /** Connect over TLS (needed by most hosted databases when reached from outside their network). */
+  databaseSsl: env.DATABASE_SSL === 'true',
+  /** Optional schema to use instead of "public"; the tests give each process its own. */
+  databaseSchema: env.DATABASE_SCHEMA || '',
   timezone: env.APP_TIMEZONE || 'Africa/Lagos',
   /** How often the background jobs check for due allocations and complaints. */
   jobIntervalMinutes: Math.max(1, integer(env.JOB_INTERVAL_MINUTES, 15)),

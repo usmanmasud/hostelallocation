@@ -43,11 +43,11 @@ async function paystack(method, path, body) {
 }
 
 /** Whether the student may start a payment now, and why not if they may not. */
-export function paymentEligibility(studentId) {
-  if (!allocations.findActiveByStudent(studentId)) {
+export async function paymentEligibility(studentId) {
+  if (!(await allocations.findActiveByStudent(studentId))) {
     return { allowed: false, reason: 'You can pay the hostel fee once a room has been allocated to you.' };
   }
-  if (payments.findSuccessful(studentId)) return { allowed: false, reason: 'Your hostel fee has been paid.' };
+  if (await payments.findSuccessful(studentId)) return { allowed: false, reason: 'Your hostel fee has been paid.' };
   if (!isPaystackConfigured()) {
     return { allowed: false, reason: 'Online payment is not available yet. Please try again later.' };
   }
@@ -59,13 +59,13 @@ export function paymentEligibility(studentId) {
  * The attempt is saved as pending first, so it is shown to the student whatever happens next.
  */
 export async function startPayment(studentId, { callbackUrl }) {
-  const eligibility = paymentEligibility(studentId);
+  const eligibility = await paymentEligibility(studentId);
   if (!eligibility.allowed) throw new DomainError(eligibility.reason);
 
-  const student = students.findById(studentId);
-  const amount = settings.get('hostelFee');
+  const student = await students.findById(studentId);
+  const amount = await settings.get('hostelFee');
   const reference = `BUKHMS-${studentId}-${Date.now()}-${randomBytes(4).toString('hex')}`;
-  payments.createAttempt({ studentId, amount, reference });
+  await payments.createAttempt({ studentId, amount, reference });
 
   try {
     const data = await paystack('POST', '/transaction/initialize', {
@@ -79,7 +79,7 @@ export async function startPayment(studentId, { callbackUrl }) {
     return data.authorization_url;
   } catch (error) {
     if (!(error instanceof PaystackError)) throw error;
-    payments.recordResult(reference, { status: 'failed', gatewayResponse: error.message });
+    await payments.recordResult(reference, { status: 'failed', gatewayResponse: error.message });
     throw new DomainError(`The payment could not be started: ${error.message}`);
   }
 }
@@ -89,7 +89,7 @@ export async function startPayment(studentId, { callbackUrl }) {
  * only when the amount and currency match what was requested.
  */
 export async function verifyPayment(reference) {
-  const payment = payments.findByReference(reference);
+  const payment = await payments.findByReference(reference);
   if (!payment || payment.status === 'successful') return payment;
 
   let data;
@@ -107,12 +107,12 @@ export async function verifyPayment(reference) {
     status = 'failed';
     gatewayResponse = 'The amount paid did not match the hostel fee.';
   }
-  payments.recordResult(reference, { status, gatewayResponse, paidAt: data.paid_at });
+  await payments.recordResult(reference, { status, gatewayResponse, paidAt: data.paid_at });
 
-  const updated = payments.findByReference(reference);
+  const updated = await payments.findByReference(reference);
   if (updated.status !== payment.status && updated.status !== 'pending') {
-    const student = students.findById(payment.student_id);
-    notifyUser(student.user_id, {
+    const student = await students.findById(payment.student_id);
+    await notifyUser(student.user_id, {
       subject: updated.status === 'successful' ? 'Hostel fee payment successful' : 'Hostel fee payment failed',
       body:
         updated.status === 'successful'

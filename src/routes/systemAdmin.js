@@ -23,22 +23,22 @@ router.use(requireRole(ROLES.SYSTEM_ADMIN));
 const ROLE_OPTIONS = Object.entries(ROLE_LABELS).map(([value, label]) => ({ value, label }));
 const ADMIN_ROLE_OPTIONS = ROLE_OPTIONS.filter((role) => ADMIN_ROLES.includes(role.value));
 
-router.get('/', (req, res) => {
-  const counts = Object.fromEntries(users.countsByRole().map((row) => [row.role, row.count]));
+router.get('/', async (req, res) => {
+  const counts = Object.fromEntries((await users.countsByRole()).map((row) => [row.role, row.count]));
   res.render('system/overview', {
     title: 'System Administrator',
     counts,
-    complaintCounts: complaints.countsByStatus(),
-    awaitingAllocation: students.countAwaitingAllocation(),
-    settings: settings.getAll(),
+    complaintCounts: await complaints.countsByStatus(),
+    awaitingAllocation: await students.countAwaitingAllocation(),
+    settings: await settings.getAll(),
     lastRun: req.session.lastJobRun ?? null,
   });
   delete req.session.lastJobRun;
 });
 
 /** Runs automatic allocation and the complaint check immediately instead of waiting for the timer. */
-router.post('/jobs/run', (req, res) => {
-  const { allocation, complaints: complaintResult } = runBackgroundJobs();
+router.post('/jobs/run', async (req, res) => {
+  const { allocation, complaints: complaintResult } = await runBackgroundJobs();
   req.session.lastJobRun = {
     placed: allocation.placedCount,
     reminders: complaintResult.reminderIds.length,
@@ -50,12 +50,12 @@ router.post('/jobs/run', (req, res) => {
 
 // ---------------------------------------------------------------- users (FR16)
 
-router.get('/users', (req, res) => {
+router.get('/users', async (req, res) => {
   const filter = {
     role: ROLE_OPTIONS.some((r) => r.value === req.query.role) ? req.query.role : '',
     search: typeof req.query.search === 'string' ? req.query.search.trim() : '',
   };
-  res.render('system/users', { title: 'User accounts', users: users.list(filter), roles: ROLE_OPTIONS, filter });
+  res.render('system/users', { title: 'User accounts', users: await users.list(filter), roles: ROLE_OPTIONS, filter });
 });
 
 function renderNewUser(res, { values = {}, errors = {}, status = 200 } = {}) {
@@ -78,55 +78,55 @@ router.post('/users', async (req, res) => {
   res.redirect('/system/users');
 });
 
-function findUserOr404(id) {
-  const user = users.findById(parseId(id));
+async function findUserOr404(id) {
+  const user = await users.findById(parseId(id));
   if (!user) throw notFound('That user could not be found.');
   return user;
 }
 
-function renderUser(res, user, { values, errors = {}, status = 200 }) {
+async function renderUser(res, user, { values, errors = {}, status = 200 }) {
   res.status(status).render('system/user-edit', {
     title: user.name,
     user,
-    student: user.role === ROLES.STUDENT ? students.findByUserId(user.id) : null,
+    student: user.role === ROLES.STUDENT ? await students.findByUserId(user.id) : null,
     values,
     errors,
   });
 }
 
-router.get('/users/:id', (req, res) => {
-  const user = findUserOr404(req.params.id);
-  renderUser(res, user, { values: { name: user.name, email: user.email } });
+router.get('/users/:id', async (req, res) => {
+  const user = await findUserOr404(req.params.id);
+  await renderUser(res, user, { values: { name: user.name, email: user.email } });
 });
 
-router.post('/users/:id', (req, res) => {
-  const user = findUserOr404(req.params.id);
+router.post('/users/:id', async (req, res) => {
+  const user = await findUserOr404(req.params.id);
   const form = new Form(req.body).text('name', { label: 'Full name', min: 3, max: 100 }).email('email');
   if (!form.valid) return renderUser(res, user, { values: form.values, errors: form.errors, status: 422 });
 
-  updateAccount(user.id, form.values);
+  await updateAccount(user.id, form.values);
   req.flash('success', 'Account details updated.');
   res.redirect(`/system/users/${user.id}`);
 });
 
-router.post('/users/:id/status', (req, res) => {
-  const user = findUserOr404(req.params.id);
+router.post('/users/:id/status', async (req, res) => {
+  const user = await findUserOr404(req.params.id);
   const activate = req.body.active === '1';
-  setAccountActive(req.user.id, user.id, activate);
+  await setAccountActive(req.user.id, user.id, activate);
   req.flash('success', `${user.name}'s account has been ${activate ? 'activated' : 'deactivated'}.`);
   res.redirect(`/system/users/${user.id}`);
 });
 
 router.post('/users/:id/reset-password', async (req, res) => {
-  const user = findUserOr404(req.params.id);
+  const user = await findUserOr404(req.params.id);
   const password = await resetPassword(user.id);
   req.flash('success', `Temporary password for ${user.name}: ${password} — share it securely; it is shown only once.`);
   res.redirect(`/system/users/${user.id}`);
 });
 
-router.post('/users/:id/delete', (req, res) => {
-  const user = findUserOr404(req.params.id);
-  removeAccount(req.user.id, user.id);
+router.post('/users/:id/delete', async (req, res) => {
+  const user = await findUserOr404(req.params.id);
+  await removeAccount(req.user.id, user.id);
   req.flash('success', `${user.name}'s account has been removed.`);
   res.redirect('/system/users');
 });
@@ -146,11 +146,11 @@ function renderSettings(res, { values, errors = {}, status = 200 }) {
   });
 }
 
-router.get('/settings', (req, res) => {
-  renderSettings(res, { values: settingsValues(settings.getAll()) });
+router.get('/settings', async (req, res) => {
+  renderSettings(res, { values: settingsValues(await settings.getAll()) });
 });
 
-router.post('/settings', (req, res) => {
+router.post('/settings', async (req, res) => {
   const form = new Form(req.body)
     .integer('escalationHours', { label: 'Complaint time limit', min: 1, max: 720 })
     .integer('allocationDelayHours', { label: 'Allocation delay', min: 0, max: ALLOCATION_DEADLINE_HOURS - 1 })
@@ -163,7 +163,7 @@ router.post('/settings', (req, res) => {
   if (courses.some((course) => course.length > 100)) form.fail('courses', 'Each course name must be at most 100 characters.');
   if (!form.valid) return renderSettings(res, { values: form.values, errors: form.errors, status: 422 });
 
-  settings.update({ ...form.values, courses });
+  await settings.update({ ...form.values, courses });
   req.flash('success', 'Settings saved.');
   res.redirect('/system/settings');
 });

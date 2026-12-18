@@ -10,10 +10,14 @@ function percent(part, whole) {
 }
 
 /** The live figures shown on the Hostel Administrator's occupancy dashboard (FR14). */
-export function occupancySnapshot() {
-  const totals = rooms.occupancyTotals();
-  const complaintCounts = complaints.countsByStatus();
-  const averageScore = allocations.averageScore();
+export async function occupancySnapshot() {
+  const [totals, complaintCounts, averageScore, awaitingAllocation, hostels] = await Promise.all([
+    rooms.occupancyTotals(),
+    complaints.countsByStatus(),
+    allocations.averageScore(),
+    students.countAwaitingAllocation(),
+    rooms.occupancyByHostel(),
+  ]);
   return {
     rooms: totals.rooms,
     fullRooms: totals.full_rooms,
@@ -23,11 +27,11 @@ export function occupancySnapshot() {
     occupiedBeds: totals.occupied_beds,
     freeBeds: totals.beds - totals.occupied_beds,
     occupancyRate: percent(totals.occupied_beds, totals.beds),
-    awaitingAllocation: students.countAwaitingAllocation(),
+    awaitingAllocation,
     openComplaints: complaintCounts.pending + complaintCounts.seen,
     escalatedComplaints: complaintCounts.escalated,
     averageCompatibility: averageScore == null ? null : Math.round(averageScore),
-    hostels: rooms.occupancyByHostel().map((hostel) => ({
+    hostels: hostels.map((hostel) => ({
       ...hostel,
       freeBeds: hostel.beds - hostel.occupied_beds,
       occupancyRate: percent(hostel.occupied_beds, hostel.beds),
@@ -37,19 +41,23 @@ export function occupancySnapshot() {
 }
 
 /** Beds, occupancy and whether applications are open, for each level and gender. */
-function levelAvailability() {
-  return rooms.occupancyByLevel().map((row) => ({
-    ...row,
-    freeBeds: row.beds - row.occupied_beds,
-    openPlaces: openPlaces(row.gender, row.level),
-  }));
+async function levelAvailability() {
+  const rows = await rooms.occupancyByLevel();
+  return Promise.all(
+    rows.map(async (row) => ({
+      ...row,
+      freeBeds: row.beds - row.occupied_beds,
+      openPlaces: await openPlaces(row.gender, row.level),
+    })),
+  );
 }
 
-export function dashboard() {
-  return {
-    snapshot: occupancySnapshot(),
-    levels: levelAvailability(),
-    payments: payments.allocatedSummary(),
-    recentAllocations: allocations.listRecent(),
-  };
+export async function dashboard() {
+  const [snapshot, levels, paymentSummary, recentAllocations] = await Promise.all([
+    occupancySnapshot(),
+    levelAvailability(),
+    payments.allocatedSummary(),
+    allocations.listRecent(),
+  ]);
+  return { snapshot, levels, payments: paymentSummary, recentAllocations };
 }

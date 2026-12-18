@@ -1,10 +1,10 @@
 import { createApp } from './app.js';
 import { config } from './config.js';
-import { closeDb, getDb } from './db/connection.js';
+import { closeDb, initDb } from './db/connection.js';
 import { ensureBootstrapAdmin } from './services/accountService.js';
 import { startScheduler } from './services/scheduler.js';
 
-getDb();
+await initDb();
 
 const admin = await ensureBootstrapAdmin();
 if (admin) {
@@ -16,7 +16,9 @@ if (admin) {
 
 const app = createApp();
 const stopJobs = startScheduler(config.jobIntervalMinutes);
-const pruneSessions = setInterval(() => app.locals.sessionStore.pruneExpired(), 60 * 60 * 1000);
+const pruneSessions = setInterval(() => {
+  app.locals.sessionStore.pruneExpired().catch((error) => console.error('[sessions] Pruning failed:', error.message));
+}, 60 * 60 * 1000);
 pruneSessions.unref();
 
 const server = app.listen(config.port, () => {
@@ -27,8 +29,8 @@ const server = app.listen(config.port, () => {
 function shutdown(signal) {
   console.log(`\n${signal} received, shutting down…`);
   stopJobs();
-  server.close(() => {
-    closeDb();
+  server.close(async () => {
+    await closeDb().catch(() => {});
     process.exit(0);
   });
   setTimeout(() => process.exit(1), 5000).unref();

@@ -152,7 +152,7 @@ test/               node:test suites (matching, allocation, escalation, payment,
 
 Supporting tables: `settings`, `notifications` (in-app) and `sessions`.
 
-**Difference from the report to note in Chapter Four:** gender is stored on students and rooms, and matching groups applicants by gender as well as level, because hostels are single-gender. The documents group by level only.
+Gender is stored on students and rooms, and matching groups applicants by gender as well as level, because each hostel is reserved for one gender (sections 1.5 and 3.5.1, FR3).
 
 ### Security
 
@@ -200,7 +200,7 @@ Do not run `npm run seed` on a public deployment, because its demo passwords are
 
 ---
 
-## Scope and limitations (section 1.4)
+## Scope and limitations (section 1.5)
 
 - Matching depends on the answers students give, so it cannot guarantee that roommates will get along. There is no separate step for reviewing or changing matches.
 - The system shows only the payment status returned by Paystack and never stores card details.

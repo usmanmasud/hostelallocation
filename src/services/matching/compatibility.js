@@ -14,7 +14,7 @@ function normalise(value) {
 }
 
 /**
- * Compares two profiles criterion by criterion (section 3.3.5, Table 3.2).
+ * Compares two profiles criterion by criterion (section 3.5.1, Table 3.3).
  * A criterion matches when both students gave the same answer; a missing answer never matches.
  * The score is the percentage of criteria that match.
  */

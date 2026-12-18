@@ -4,7 +4,7 @@
  * Given students who need a room and rooms with free beds (possibly already holding
  * occupants who stay where they are), it chooses the arrangement with the highest total
  * compatibility: the sum of the scores of every pair of students who end up sharing a
- * room (section 3.3.5, Table 3.4). Every student is placed as long as there are beds.
+ * room (section 3.5.1, Tables 3.4 and 3.5). Every student is placed as long as there are beds.
  *
  * Small problems are solved exactly by exhaustive search. Larger ones use a greedy start
  * improved by moves and swaps until no change helps (local search), repeated from several

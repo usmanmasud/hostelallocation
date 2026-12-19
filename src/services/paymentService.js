@@ -103,7 +103,10 @@ export async function verifyPayment(reference) {
 
   let status = STATUS_FROM_PAYSTACK[data.status] ?? 'pending';
   let gatewayResponse = data.gateway_response;
-  if (status === 'successful' && (data.amount !== payment.amount * 100 || data.currency !== CURRENCY)) {
+  // When the Paystack account passes its charges to the customer, `amount` is the fee plus
+  // those charges and `requested_amount` is the fee itself, so the fee is checked against that.
+  const feePaid = data.requested_amount ?? data.amount;
+  if (status === 'successful' && (feePaid !== payment.amount * 100 || data.amount < feePaid || data.currency !== CURRENCY)) {
     status = 'failed';
     gatewayResponse = 'The amount paid did not match the hostel fee.';
   }

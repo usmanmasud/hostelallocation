@@ -115,6 +115,17 @@ describe('Paystack payments (FR6, FR7)', () => {
     assert.match(payment.gateway_response, /did not match/);
   });
 
+  test('accepts a payment whose Paystack charges were passed to the student', async () => {
+    const { studentId } = await allocatedStudent();
+    await payments.createAttempt({ studentId, amount: 45000, reference: 'WITH-FEES' });
+    fakePaystack({
+      'GET /transaction/verify': () => ({
+        json: { status: true, data: { status: 'success', amount: 4_578_681, requested_amount: 4_500_000, fees: 78_681, currency: 'NGN' } },
+      }),
+    });
+    assert.equal((await verifyPayment('WITH-FEES')).status, 'successful');
+  });
+
   test('keeps an attempt pending when Paystack has no transaction for it yet', async () => {
     const { studentId } = await allocatedStudent();
     await payments.createAttempt({ studentId, amount: 45000, reference: 'NEW' });
